@@ -44,6 +44,7 @@ import com.kai.assistant.books.DueState
 import com.kai.assistant.books.MoneyDirection
 import com.kai.assistant.books.MoneyScope
 import com.kai.assistant.books.OrderStatus
+import com.kai.assistant.books.clockLabel
 import com.kai.assistant.books.dueOnDayOfMonth
 import com.kai.assistant.books.dueState
 import com.kai.assistant.books.formatDueDate
@@ -64,6 +65,7 @@ private enum class BooksSection(val label: String) {
     Materials("Materials"),
     Dues("Dues"),
     Bills("Bills"),
+    Shop("Shop"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -151,6 +153,7 @@ fun BooksScreen(onBack: () -> Unit) {
                 BooksSection.Materials -> MaterialsSection(snapshot, ::save)
                 BooksSection.Dues -> DuesSection(snapshot, zone, now, ::save)
                 BooksSection.Bills -> BillsSection(snapshot, zone, now, ::save)
+                BooksSection.Shop -> ShopSection(snapshot, zone, now)
             }
         }
     }
@@ -275,7 +278,8 @@ private fun OrdersSection(snapshot: BooksSnapshot, save: (BooksAction) -> Unit) 
         val balance = orderBalance(order.amount, order.advance)
         Column(modifier = Modifier.fillMaxWidth()) {
             Text("${order.customer} · ${order.item}", style = MaterialTheme.typography.titleMedium)
-            Text("${formatRupees(order.amount)} · advance ${formatRupees(order.advance)} · balance ${formatRupees(balance)} · ${order.status.label}")
+            val deliver = order.deliverEpochMs?.let { " · deliver ${formatDueDate(it, ZoneId.systemDefault())}" }.orEmpty()
+            Text("${formatRupees(order.amount)} · advance ${formatRupees(order.advance)} · balance ${formatRupees(balance)} · ${order.status.label}$deliver")
             Row {
                 if (order.status != OrderStatus.PAID && order.status != OrderStatus.CANCELLED) {
                     TextButton(onClick = { save(BooksAction.SetOrderStatus(order.id, nextStatus(order.status))) }) {
@@ -287,6 +291,45 @@ private fun OrdersSection(snapshot: BooksSnapshot, save: (BooksAction) -> Unit) 
             }
         }
         HorizontalDivider()
+    }
+}
+
+@Composable
+private fun ShopSection(snapshot: BooksSnapshot, zone: ZoneId, now: Long) {
+    val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        .atStartOfDay(zone).toInstant().toEpochMilli()
+    val walkIns = snapshot.walkIns.firstOrNull { it.dayEpochMs == today }?.count ?: 0
+    Text("Walk-ins today: $walkIns", style = MaterialTheme.typography.titleMedium)
+    if (snapshot.sales.isEmpty()) {
+        Text("No counter sales yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    snapshot.sales.asReversed().take(8).forEach { sale ->
+        Text("${sale.item} · ${formatRupees(sale.amount)} · ${sale.tender.label}")
+    }
+    if (snapshot.complaints.isNotEmpty()) {
+        Text("Complaints", style = MaterialTheme.typography.titleMedium)
+        snapshot.complaints.asReversed().take(8).forEach { row ->
+            Text("${row.customer}: ${row.issue}")
+        }
+    }
+    if (snapshot.tasks.isNotEmpty()) {
+        Text("Tasks", style = MaterialTheme.typography.titleMedium)
+        snapshot.tasks.asReversed().take(8).forEach { task ->
+            Text("${task.title} · ${clockLabel(task.atEpochMs, zone)} · ${task.kind}")
+        }
+    }
+    if (snapshot.contacts.isNotEmpty()) {
+        Text("Buyers and suppliers", style = MaterialTheme.typography.titleMedium)
+        snapshot.contacts.asReversed().take(8).forEach { contact ->
+            val each = if (contact.unit.isBlank()) "" else " a ${contact.unit}"
+            Text("${contact.role.label} ${contact.name} · ${contact.product} · ${formatRupees(contact.price)}$each")
+        }
+    }
+    if (snapshot.production.isNotEmpty()) {
+        Text("Production", style = MaterialTheme.typography.titleMedium)
+        snapshot.production.asReversed().take(8).forEach { job ->
+            Text("${job.item} · ${job.stage.label}")
+        }
     }
 }
 

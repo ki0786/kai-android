@@ -32,6 +32,7 @@ data class FurnitureOrder(
     val advance: Long,
     val status: OrderStatus,
     val atEpochMs: Long,
+    val deliverEpochMs: Long? = null,
 )
 
 data class LabourEntry(
@@ -98,6 +99,75 @@ data class PurchaseOrderRecord(
     val atEpochMs: Long,
 )
 
+/** Today's showroom walk-in groups. Saying a number adds to this day; it does not replace it. */
+data class WalkInDay(
+    val id: String,
+    val dayEpochMs: Long,
+    val count: Int,
+)
+
+enum class Tender(val label: String) {
+    CASH("cash"),
+    UPI("UPI"),
+    CARD("card"),
+}
+
+/** A counter sale, separate from a showroom order. The amount is taken as paid. */
+data class CounterSale(
+    val id: String,
+    val item: String,
+    val amount: Long,
+    val tender: Tender,
+    val atEpochMs: Long,
+)
+
+data class ComplaintRecord(
+    val id: String,
+    val customer: String,
+    val issue: String,
+    val atEpochMs: Long,
+)
+
+data class ShopTask(
+    val id: String,
+    val title: String,
+    val atEpochMs: Long,
+    val kind: String,
+)
+
+enum class TradeRole(val label: String) {
+    SUPPLIER("Supplier"),
+    BUYER("Buyer"),
+}
+
+/** Someone who sells to the shop, or buys from it, and the price they named. */
+data class TradeContact(
+    val id: String,
+    val role: TradeRole,
+    val name: String,
+    val product: String,
+    val price: Long,
+    val unit: String,
+)
+
+enum class ShopStage(val label: String) {
+    DESIGN("Design"),
+    CUTTING("Cutting"),
+    CARPENTRY("Carpentry"),
+    ASSEMBLY("Assembly"),
+    UPHOLSTERY("Upholstery"),
+    FINISHING("Finishing"),
+    QUALITY("Quality check"),
+    READY("Ready"),
+}
+
+data class ProductionJob(
+    val id: String,
+    val item: String,
+    val stage: ShopStage,
+    val atEpochMs: Long,
+)
+
 /** A supplier's total, the advance already in the books, and what is still unpaid. */
 data class SupplierBillRecord(
     val id: String,
@@ -119,6 +189,12 @@ data class BooksSnapshot(
     val bills: List<Bill> = emptyList(),
     val purchaseOrders: List<PurchaseOrderRecord> = emptyList(),
     val supplierBills: List<SupplierBillRecord> = emptyList(),
+    val walkIns: List<WalkInDay> = emptyList(),
+    val sales: List<CounterSale> = emptyList(),
+    val complaints: List<ComplaintRecord> = emptyList(),
+    val tasks: List<ShopTask> = emptyList(),
+    val contacts: List<TradeContact> = emptyList(),
+    val production: List<ProductionJob> = emptyList(),
 )
 
 enum class SummaryFocus { ALL, OWED_TO_ME, I_OWE, SALES, CASH_TODAY, CASH_WEEK, CASH_MONTH }
@@ -149,6 +225,40 @@ sealed class BooksAction {
         val item: String,
         val amount: Long,
         val advance: Long,
+        val deliverEpochMs: Long? = null,
+    ) : BooksAction()
+
+    /** Adds [count] to today's walk-in total. */
+    data class WalkIns(val count: Int) : BooksAction()
+
+    data class CounterSale(
+        val item: String,
+        val amount: Long,
+        val tender: Tender,
+    ) : BooksAction()
+
+    data class Complaint(
+        val customer: String,
+        val issue: String,
+    ) : BooksAction()
+
+    data class ShopTask(
+        val title: String,
+        val atEpochMs: Long,
+        val kind: String,
+    ) : BooksAction()
+
+    data class TradeContact(
+        val role: TradeRole,
+        val name: String,
+        val product: String,
+        val price: Long,
+        val unit: String,
+    ) : BooksAction()
+
+    data class Production(
+        val item: String,
+        val stage: ShopStage,
     ) : BooksAction()
 
     data class Labour(

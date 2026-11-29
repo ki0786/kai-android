@@ -77,6 +77,44 @@ fun formatDueDate(epochMs: Long, zone: ZoneId): String {
     return date.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))
 }
 
+fun sentenceCase(raw: String): String {
+    val cleaned = raw.trim().replace(Regex("""\s+"""), " ")
+    if (cleaned.isEmpty()) return cleaned
+    return cleaned.replaceFirstChar { char ->
+        if (char.isLowerCase()) char.titlecase(Locale.ENGLISH) else char.toString()
+    }
+}
+
+/** "5" with no am/pm picks the next 5:00 or 5:00 p.m., whichever comes first. */
+fun nextClockMillis(now: ZonedDateTime, hour: Int, minute: Int, meridiem: String?): Long {
+    val hours = when {
+        !meridiem.isNullOrBlank() -> listOf(clockHour24(hour, meridiem))
+        hour == 0 || hour > 12 -> listOf(hour.coerceIn(0, 23))
+        hour == 12 -> listOf(12)
+        else -> listOf(hour, hour + 12)
+    }
+    return hours.minOf { clockHour ->
+        var whenAt = now.withHour(clockHour).withMinute(minute).withSecond(0).withNano(0)
+        if (!whenAt.isAfter(now)) whenAt = whenAt.plusDays(1)
+        whenAt.toInstant().toEpochMilli()
+    }
+}
+
+fun clockLabel(epochMs: Long, zone: ZoneId): String {
+    val time = Instant.ofEpochMilli(epochMs).atZone(zone)
+    val hour24 = time.hour
+    val h12 = hour24 % 12
+    val hourLabel = if (h12 == 0) 12 else h12
+    val meridiem = if (hour24 < 12) "a.m." else "p.m."
+    return "$hourLabel:${"%02d".format(time.minute)} $meridiem"
+}
+
+private fun clockHour24(hour: Int, meridiem: String): Int = when {
+    meridiem.equals("am", ignoreCase = true) && hour == 12 -> 0
+    meridiem.equals("pm", ignoreCase = true) && hour in 1..11 -> hour + 12
+    else -> hour.coerceIn(0, 23)
+}
+
 fun dueOnDayOfMonth(day: Int, now: ZonedDateTime): Long? {
     if (day !in 1..31) return null
     var month = now.toLocalDate().withDayOfMonth(1)

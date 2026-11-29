@@ -1,7 +1,9 @@
 package com.kai.assistant.books
 
 import com.kai.assistant.business.MaterialRequestParser
+import java.time.DayOfWeek
 import java.time.ZonedDateTime
+import java.time.temporal.TemporalAdjusters
 
 /**
  * Turns a books sentence into a ledger entry. Returns null when the sentence is not books,
@@ -20,9 +22,17 @@ object BooksUtterance {
         summary(text)?.let { return it }
         markBill(text)?.let { return it }
         bill(text, now)?.let { return it }
-        order(text)?.let { return it }
+        walkIns(text)?.let { return it }
+        shopTask(text, now)?.let { return it }
+        counterSale(text)?.let { return it }
+        order(text, now)?.let { return it }
+        complaint(text)?.let { return it }
+        production(text)?.let { return it }
+        tradeContact(text)?.let { return it }
+        customerPayment(text)?.let { return it }
         labour(text, now)?.let { return it }
         labourMaterial(text)?.let { return it }
+        shopMaterial(text)?.let { return it }
         material(text)?.let { return it }
         receivable(text)?.let { return it }
         debt(text, now)?.let { return it }
@@ -31,16 +41,29 @@ object BooksUtterance {
         return null
     }
 
-    private fun prepare(raw: String): String = raw.lowercase()
-        .replace("₹", " ")
-        .replace(Regex("""\b(?:rs\.?|rupees?|inr)\b"""), " ")
-        .replace(Regex("""\blabor\b"""), "labour")
-        .replace(Regex("""\bdepth\b"""), "debt")
-        .replace(Regex("""\b(?:io|i)\s+treac\b"""), "i owe")
-        .replace(",", "")
-        .replace(Regex("""[?.!]+"""), " ")
-        .replace(Regex("""\s+"""), " ")
-        .trim()
+    private fun prepare(raw: String): String {
+        var text = raw.lowercase()
+            .replace(Regex("""\b([ap])\s*\.\s*m\b\.?"""), "$1m")
+            .replace("₹", " ")
+            .replace(Regex("""\b(?:rs\.?|rupees?|inr)\b"""), " ")
+            .replace(Regex("""\blabor\b"""), "labour")
+            .replace(Regex("""\bdepth\b"""), "debt")
+            .replace(Regex("""\b(?:io|i)\s+treac\b"""), "i owe")
+            .replace(Regex("""\bpayed\b"""), "paid")
+            .replace(Regex("""\b(?:compaint|complant|complain)\b"""), "complaint")
+            .replace(Regex("""\b(?:matress|mattras|matrass)\b"""), "mattress")
+            .replace(Regex("""\bply\s+wood\b"""), "plywood")
+            .replace(Regex("""\b(?:upholstry|upholstery)\b"""), "upholstery")
+            .replace(Regex("""\b(?:carpentar|carpainter|karpenter)\b"""), "carpenter")
+            .replace(",", "")
+            .replace(Regex("""[?.!]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        text = Regex("""^(?:hey\s+kai\s+)+""").replace(text, "")
+        text = Regex("""^(?:please\s+)+""").replace(text, "")
+        text = Regex("""\s+please$""").replace(text, "")
+        return text.trim()
+    }
 
     private fun summary(text: String): BooksAction.Summary? {
         val all = setOf(
@@ -136,7 +159,8 @@ object BooksUtterance {
         return BooksAction.Bill(kind, titleParty(label), rupees, dueEpochMs = null)
     }
 
-    private fun order(text: String): BooksAction? {
+    private fun order(text: String, now: ZonedDateTime): BooksAction? {
+        wantedOrder(text, now)?.let { return it }
         Regex(
             """^(?:(?:you|i|we)\s+)?(?:recorded\s+)?(?:selling|sold)\s+(?:a|an|the)\s+(?<item>.+?)\s+for\s+$AMOUNT$ADVANCE$""",
         ).matchEntire(text)?.let { match ->
@@ -191,6 +215,165 @@ object BooksUtterance {
             )
         }
         return null
+    }
+
+    private fun wantedOrder(text: String, now: ZonedDateTime): BooksAction.Order? {
+        val match = Regex(
+            """^(?<customer>.+?)\s+(?:wants|wanted|needs|need|asked\s+for|would\s+like|looking\s+for)\s+""" +
+                """(?:a\s+|an\s+|the\s+)?(?<item>.+?)\s+for\s+$AMOUNT$ADVANCE""" +
+                """(?:\s+(?:to\s+)?deliver(?:y)?(?:\s+(?:on|by|for))?\s+(?<when>.+))?$""",
+        ).matchEntire(text) ?: return null
+        val customer = match.groups["customer"]?.value.orEmpty()
+        if (customer.isBlank() || customer in setOf("i", "we", "you")) return null
+        val amount = amount(match) ?: return null
+        val item = match.groups["item"]?.value.orEmpty()
+        if (item.isBlank()) return null
+        return BooksAction.Order(
+            customer = titleParty(customer),
+            item = titleParty(item),
+            amount = amount,
+            advance = advance(match),
+            deliverEpochMs = deliveryWhen(match.groups["when"]?.value, now),
+        )
+    }
+
+    private fun walkIns(text: String): BooksAction.WalkIns? {
+        val spoken = numberWords(text)
+        val patterns = listOf(
+            Regex("""^(?:we\s+|i\s+)?(?:had|got|have|saw|counted|add|plus|added)\s+(?<count>\d+)\s+walk[\s-]*ins?(?:\s+today)?$"""),
+            Regex("""^(?<count>\d+)\s+walk[\s-]*ins?(?:\s+today)?$"""),
+            Regex("""^(?<count>\d+)\s+(?:customers|people|groups)\s+walked\s+in(?:\s+today)?$"""),
+            Regex("""^walk[\s-]*ins?(?:\s+today)?\s+(?<count>\d+)$"""),
+            Regex("""^today(?:'s|s)?\s+walk[\s-]*ins?\s+(?<count>\d+)$"""),
+        )
+        val count = patterns.firstNotNullOfOrNull { it.matchEntire(spoken)?.groups?.get("count")?.value?.toIntOrNull() }
+            ?: return null
+        if (count <= 0 || count > 10_000) return null
+        return BooksAction.WalkIns(count)
+    }
+
+    private fun counterSale(text: String): BooksAction.CounterSale? {
+        val tender = """(?<tender>cash|upi|gpay|google\s+pay|phone\s*pe|paytm|card|debit(?:\s+card)?|credit(?:\s+card)?)"""
+        val match = Regex(
+            """^(?:(?:i|we)\s+)?(?:sold|sale\s+of|counter\s+sale(?:\s+of)?)\s+(?:a\s+|an\s+|the\s+)?""" +
+                """(?<item>.+?)\s+for\s+$AMOUNT(?:\s+(?:by|in|on|via|using|through))?\s+$tender$""",
+        ).matchEntire(text) ?: return null
+        val amount = amount(match) ?: return null
+        val item = match.groups["item"]?.value.orEmpty()
+        if (item.isBlank()) return null
+        return BooksAction.CounterSale(titleParty(item), amount, tenderOf(match.groups["tender"]?.value.orEmpty()))
+    }
+
+    private fun complaint(text: String): BooksAction.Complaint? {
+        val from = Regex(
+            """^(?:log\s+(?:a\s+)?)?complaint\s+from\s+(?<customer>.+?)\s+(?<issue>(?:about|that|regarding|the)\s+.+)$""",
+        ).matchEntire(text)
+        if (from != null) return complaintOf(from)
+        val said = Regex(
+            """^(?<customer>.+?)\s+(?:complained|has\s+a\s+complaint)\s+(?<issue>(?:about\s+|that\s+|the\s+)?.+)$""",
+        ).matchEntire(text) ?: return null
+        return complaintOf(said)
+    }
+
+    private fun complaintOf(match: MatchResult): BooksAction.Complaint? {
+        val customer = match.groups["customer"]?.value.orEmpty()
+        val issue = match.groups["issue"]?.value.orEmpty()
+            .removePrefix("about ").removePrefix("that ").removePrefix("regarding ").trim()
+        if (customer.isBlank() || customer.any { it.isDigit() } || issue.length < 3) return null
+        if (customer in setOf("i", "we", "a", "the")) return null
+        return BooksAction.Complaint(titleParty(customer), issue)
+    }
+
+    private fun shopTask(text: String, now: ZonedDateTime): BooksAction.ShopTask? {
+        val spoken = numberWords(text).replace(Regex("""\bo'?\s?clock\b"""), "").replace(Regex("""\s+"""), " ").trim()
+        val clock = """(?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s*(?<meridiem>am|pm)?"""
+        val lead = Regex(
+            """^(?<kind>remind\s+me|reminder|set\s+(?:a\s+)?reminder|add\s+(?:a\s+)?(?:shop\s+)?task|(?:shop\s+)?task|today'?s?\s+task)\s+""" +
+                """at\s+$clock\s+(?:to\s+)?(?<title>.+)$""",
+        ).matchEntire(spoken)
+        val tail = Regex(
+            """^(?<kind>remind\s+me|reminder|add\s+(?:a\s+)?(?:shop\s+)?task|(?:shop\s+)?task)\s+(?:to\s+)?(?<title>.+?)\s+at\s+$clock$""",
+        ).matchEntire(spoken)
+        val match = lead ?: tail ?: return null
+        val title = match.groups["title"]?.value?.trim().orEmpty()
+        if (title.length < 3) return null
+        val explicitTask = match.groups["kind"]?.value.orEmpty().contains("task")
+        if (!explicitTask && !shopWork(title)) return null
+        val hour = match.groups["hour"]?.value?.toIntOrNull() ?: return null
+        if (hour !in 0..23) return null
+        val minute = match.groups["minute"]?.value?.toIntOrNull() ?: 0
+        if (minute !in 0..59) return null
+        val at = nextClockMillis(now, hour, minute, match.groups["meridiem"]?.value?.ifBlank { null })
+        return BooksAction.ShopTask(title, at, taskKind(title))
+    }
+
+    private fun production(text: String): BooksAction.Production? {
+        val patterns = listOf(
+            Regex("""^(?:the\s+)?(?<item>.+?)\s+job\s+(?:is\s+|was\s+)?(?:now\s+)?(?:in|at|on)\s+(?<stage>.+)$"""),
+            Regex("""^(?:move|put|shift|send)\s+(?:the\s+)?(?<item>.+?)\s+job\s+(?:to|into|in)\s+(?<stage>.+)$"""),
+            Regex("""^(?:the\s+)?(?<item>.+?)\s+is\s+(?:now\s+)?in\s+(?<stage>.+)$"""),
+        )
+        for (pattern in patterns) {
+            val match = pattern.matchEntire(text) ?: continue
+            val stage = shopStage(match.groups["stage"]?.value.orEmpty()) ?: continue
+            val item = match.groups["item"]?.value.orEmpty()
+            if (item.isBlank() || item in setOf("it", "this", "that", "the job")) continue
+            return BooksAction.Production(titleParty(item), stage)
+        }
+        return null
+    }
+
+    private fun tradeContact(text: String): BooksAction.TradeContact? {
+        val match = Regex(
+            """^(?<role>supplier|buyer)\s+(?<name>.+?)\s+""" +
+                """(?:sells|sold|supplies|supply|buys|bought|has|offers|for)\s+""" +
+                """(?<product>.+?)\s+(?:at|for)\s+(?<price>.+)$""",
+        ).matchEntire(text) ?: return null
+        val parsed = parseLeadingRupees(match.groups["price"]?.value.orEmpty()) ?: return null
+        val unit = tradeUnit(parsed.second) ?: return null
+        val name = match.groups["name"]?.value.orEmpty()
+        val product = match.groups["product"]?.value.orEmpty()
+        if (name.isBlank() || product.isBlank()) return null
+        val role = if (match.groups["role"]?.value == "buyer") TradeRole.BUYER else TradeRole.SUPPLIER
+        return BooksAction.TradeContact(role, titleParty(name), titleParty(product), parsed.first, unit)
+    }
+
+    private fun customerPayment(text: String): BooksAction.Money? {
+        val patterns = listOf(
+            Regex("""^(?<party>.+?)\s+(?:has\s+)?paid\s+(?:me\s+|us\s+)?$AMOUNT$"""),
+            Regex("""^payment\s+(?:of\s+)?$AMOUNT\s+from\s+(?<party>.+)$"""),
+            Regex("""^payment\s+from\s+(?<party>.+?)\s+(?:of\s+)?$AMOUNT$"""),
+            Regex("""^(?<party>.+?)\s+(?:has\s+)?paid\s+(?:me\s+|us\s+)?$AMOUNT\s+for\s+(?:the\s+|a\s+|an\s+)?(?<item>.+)$"""),
+        )
+        val match = patterns.firstNotNullOfOrNull { it.matchEntire(text) } ?: return null
+        val party = match.groups["party"]?.value.orEmpty()
+        if (party.isBlank() || party in setOf("i", "we", "you") || party.any { it.isDigit() }) return null
+        if (Regex("""\b(?:rent|electricity|electric|water|bill|labour|vendor)\b""").containsMatchIn(party)) return null
+        val rupees = amount(match) ?: return null
+        val item = named(match, "item")
+        val note = if (item.isNullOrBlank()) "Payment from ${titleParty(party)}" else "Payment for ${titleParty(item)}"
+        return BooksAction.Money(
+            direction = MoneyDirection.IN,
+            scope = MoneyScope.BUSINESS,
+            amount = rupees,
+            party = titleParty(party),
+            note = note,
+        )
+    }
+
+    private fun shopMaterial(text: String): BooksAction.PurchaseOrder? {
+        val match = Regex(
+            """^(?:we\s+|i\s+)?(?:need|needs|needed|require|required|want|wanted)\s+(?<rest>.+)$""",
+        ).matchEntire(text) ?: Regex(
+            """^(?:material|materials)\s+(?<rest>.+?)\s+(?:needed|required|please)$""",
+        ).matchEntire(text) ?: return null
+        val lines = MaterialRequestParser.parse(match.groups["rest"]?.value.orEmpty())
+        if (lines.isEmpty() || lines.any { it.unit.isBlank() }) return null
+        return BooksAction.PurchaseOrder(
+            supplier = "",
+            requestedBy = "Shop",
+            lines = MaterialRequestParser.describe(lines),
+        )
     }
 
     private fun labour(text: String, now: ZonedDateTime): BooksAction? {
@@ -389,6 +572,100 @@ object BooksUtterance {
             return BooksAction.Money(MoneyDirection.OUT, MoneyScope.BUSINESS, amount, titleParty(match.groups["party"]?.value.orEmpty()))
         }
         return null
+    }
+
+    private fun numberWords(text: String): String {
+        var out = text.replace(Regex("""\ba\s+couple\s+of\b"""), "2")
+        val words = listOf(
+            "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+            "ten", "eleven", "twelve",
+        )
+        words.forEachIndexed { index, word ->
+            out = Regex("""\b$word\b""").replace(out, index.toString())
+        }
+        return out
+    }
+
+    private fun tenderOf(raw: String): Tender = when {
+        raw.contains("upi") || raw.contains("gpay") || raw.contains("phone") || raw.contains("paytm") -> Tender.UPI
+        raw.contains("card") || raw.contains("debit") || raw.contains("credit") -> Tender.CARD
+        else -> Tender.CASH
+    }
+
+    private fun shopWork(title: String): Boolean = Regex(
+        """\b(carpenters?|upholster\w*|polish\w*|deliver\w*|sofas?|plywood|fabrics?|foams?|showroom|factory|mattress(?:es)?|teak|customers?|workshop|workers?)\b""",
+    ).containsMatchIn(title)
+
+    private fun taskKind(title: String): String = when {
+        Regex("""\bexercise\b""").containsMatchIn(title) -> "exercise"
+        Regex("""\bbreak\b""").containsMatchIn(title) -> "break"
+        Regex("""\bmeeting\b""").containsMatchIn(title) -> "meeting"
+        Regex("""\bpersonal\b""").containsMatchIn(title) -> "personal"
+        else -> "work"
+    }
+
+    private fun shopStage(raw: String): ShopStage? {
+        val token = raw.trim().removePrefix("the ").trim()
+        return when (token) {
+            "design", "designing", "design stage" -> ShopStage.DESIGN
+            "cutting", "cut" -> ShopStage.CUTTING
+            "carpentry", "carpenter" -> ShopStage.CARPENTRY
+            "assembly", "assembling" -> ShopStage.ASSEMBLY
+            "upholstery", "upholstering" -> ShopStage.UPHOLSTERY
+            "finishing", "finish", "polishing", "polish" -> ShopStage.FINISHING
+            "quality", "quality check", "qc", "checking" -> ShopStage.QUALITY
+            "ready", "done" -> ShopStage.READY
+            else -> when {
+                token.startsWith("carpent") -> ShopStage.CARPENTRY
+                token.startsWith("uphol") -> ShopStage.UPHOLSTERY
+                else -> null
+            }
+        }
+    }
+
+    private fun deliveryWhen(raw: String?, now: ZonedDateTime): Long? {
+        if (raw.isNullOrBlank()) return null
+        val token = raw.trim().removePrefix("the ").removePrefix("this ").trim()
+        val dayStart = { date: java.time.LocalDate ->
+            date.atStartOfDay(now.zone).toInstant().toEpochMilli()
+        }
+        when (token) {
+            "today" -> return dayStart(now.toLocalDate())
+            "tomorrow" -> return dayStart(now.toLocalDate().plusDays(1))
+            "day after tomorrow" -> return dayStart(now.toLocalDate().plusDays(2))
+        }
+        val weekdays = mapOf(
+            "monday" to DayOfWeek.MONDAY, "mon" to DayOfWeek.MONDAY,
+            "tuesday" to DayOfWeek.TUESDAY, "tue" to DayOfWeek.TUESDAY, "tues" to DayOfWeek.TUESDAY,
+            "wednesday" to DayOfWeek.WEDNESDAY, "wed" to DayOfWeek.WEDNESDAY,
+            "thursday" to DayOfWeek.THURSDAY, "thu" to DayOfWeek.THURSDAY,
+            "thur" to DayOfWeek.THURSDAY, "thurs" to DayOfWeek.THURSDAY,
+            "friday" to DayOfWeek.FRIDAY, "fri" to DayOfWeek.FRIDAY,
+            "saturday" to DayOfWeek.SATURDAY, "sat" to DayOfWeek.SATURDAY,
+            "sunday" to DayOfWeek.SUNDAY, "sun" to DayOfWeek.SUNDAY,
+        )
+        weekdays[token]?.let { day ->
+            return dayStart(now.toLocalDate().with(TemporalAdjusters.nextOrSame(day)))
+        }
+        val day = Regex("""^(\d{1,2})(?:st|nd|rd|th)?$""").find(token)?.groupValues?.get(1)?.toIntOrNull()
+        return if (day != null) dueOnDayOfMonth(day, now) else null
+    }
+
+    private fun tradeUnit(rest: String): String? {
+        var token = rest.trim()
+        if (token.isBlank() || token == "each") return ""
+        token = token.removePrefix("a ").removePrefix("an ").removePrefix("per ").removePrefix("/").trim()
+        if (token.isBlank() || token == "each") return ""
+        if (token.any { it.isDigit() } || token.contains(" ")) return null
+        return when (token) {
+            "sheet", "sheets" -> "sheet"
+            "piece", "pieces", "pc", "pcs" -> "piece"
+            "kg", "kgs", "kilo" -> "kg"
+            "foot", "feet", "ft" -> "foot"
+            "set", "sets" -> "set"
+            "metre", "meter", "mtr" -> "metre"
+            else -> if (token.length in 2..16 && token.all { it.isLetter() }) token else null
+        }
     }
 
     private fun amount(match: MatchResult, number: String = "amount", unit: String = "unit"): Long? =

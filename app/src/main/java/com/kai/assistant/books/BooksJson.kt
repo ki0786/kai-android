@@ -15,6 +15,12 @@ fun BooksSnapshot.toJson(): JSONObject = JSONObject()
     .put("bills", bills.toJson { it.toJson() })
     .put("purchaseOrders", purchaseOrders.toJson { it.toJson() })
     .put("supplierBills", supplierBills.toJson { it.toJson() })
+    .put("walkIns", walkIns.toJson { it.toJson() })
+    .put("sales", sales.toJson { it.toJson() })
+    .put("complaints", complaints.toJson { it.toJson() })
+    .put("tasks", tasks.toJson { it.toJson() })
+    .put("contacts", contacts.toJson { it.toJson() })
+    .put("production", production.toJson { it.toJson() })
 
 fun booksSnapshotFromJson(raw: String): BooksSnapshot {
     val json = JSONObject(raw)
@@ -29,6 +35,12 @@ fun booksSnapshotFromJson(raw: String): BooksSnapshot {
         bills = json.optJSONArray("bills").toList { billFromJson(it) },
         purchaseOrders = json.optJSONArray("purchaseOrders").toList { purchaseOrderFromJson(it) },
         supplierBills = json.optJSONArray("supplierBills").toList { supplierBillFromJson(it) },
+        walkIns = json.optJSONArray("walkIns").toList { walkInFromJson(it) },
+        sales = json.optJSONArray("sales").toList { saleFromJson(it) },
+        complaints = json.optJSONArray("complaints").toList { complaintFromJson(it) },
+        tasks = json.optJSONArray("tasks").toList { taskFromJson(it) },
+        contacts = json.optJSONArray("contacts").toList { contactFromJson(it) },
+        production = json.optJSONArray("production").toList { productionFromJson(it) },
     )
 }
 
@@ -57,11 +69,13 @@ private fun FurnitureOrder.toJson(): JSONObject = JSONObject()
     .put("advance", advance)
     .put("status", status.name)
     .put("at", atEpochMs)
+    .put("deliver", deliverEpochMs ?: JSONObject.NULL)
 
 private fun orderFromJson(json: JSONObject): FurnitureOrder? {
     val id = json.optString("id")
     if (id.isBlank()) return null
     val status = enumOrNull<OrderStatus>(json.optString("status")) ?: OrderStatus.ORDERED
+    val deliver = if (!json.has("deliver") || json.isNull("deliver")) null else json.optLong("deliver")
     return FurnitureOrder(
         id = id,
         customer = json.optString("customer"),
@@ -70,6 +84,7 @@ private fun orderFromJson(json: JSONObject): FurnitureOrder? {
         advance = json.optLong("advance"),
         status = status,
         atEpochMs = json.optLong("at"),
+        deliverEpochMs = deliver,
     )
 }
 
@@ -192,6 +207,90 @@ private fun supplierBillFromJson(json: JSONObject): SupplierBillRecord? {
         payable = json.optLong("payable"),
         atEpochMs = json.optLong("at"),
     )
+}
+
+private fun WalkInDay.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("day", dayEpochMs)
+    .put("count", count)
+
+private fun walkInFromJson(json: JSONObject): WalkInDay? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    return WalkInDay(id, json.optLong("day"), json.optInt("count"))
+}
+
+private fun CounterSale.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("item", item)
+    .put("amount", amount)
+    .put("tender", tender.name)
+    .put("at", atEpochMs)
+
+private fun saleFromJson(json: JSONObject): CounterSale? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    val tender = enumOrNull<Tender>(json.optString("tender")) ?: return null
+    return CounterSale(id, json.optString("item"), json.optLong("amount"), tender, json.optLong("at"))
+}
+
+private fun ComplaintRecord.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("customer", customer)
+    .put("issue", issue)
+    .put("at", atEpochMs)
+
+private fun complaintFromJson(json: JSONObject): ComplaintRecord? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    return ComplaintRecord(id, json.optString("customer"), json.optString("issue"), json.optLong("at"))
+}
+
+private fun ShopTask.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("title", title)
+    .put("at", atEpochMs)
+    .put("kind", kind)
+
+private fun taskFromJson(json: JSONObject): ShopTask? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    return ShopTask(id, json.optString("title"), json.optLong("at"), json.optString("kind").ifBlank { "work" })
+}
+
+private fun TradeContact.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("role", role.name)
+    .put("name", name)
+    .put("product", product)
+    .put("price", price)
+    .put("unit", unit)
+
+private fun contactFromJson(json: JSONObject): TradeContact? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    val role = enumOrNull<TradeRole>(json.optString("role")) ?: return null
+    return TradeContact(
+        id = id,
+        role = role,
+        name = json.optString("name"),
+        product = json.optString("product"),
+        price = json.optLong("price"),
+        unit = json.optString("unit"),
+    )
+}
+
+private fun ProductionJob.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("item", item)
+    .put("stage", stage.name)
+    .put("at", atEpochMs)
+
+private fun productionFromJson(json: JSONObject): ProductionJob? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    val stage = enumOrNull<ShopStage>(json.optString("stage")) ?: return null
+    return ProductionJob(id, json.optString("item"), stage, json.optLong("at"))
 }
 
 private fun billFromJson(json: JSONObject): Bill? {

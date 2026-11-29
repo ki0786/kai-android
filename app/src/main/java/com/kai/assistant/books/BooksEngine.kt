@@ -35,6 +35,12 @@ class BooksEngine(
         is BooksAction.Summary -> BooksOutcome(snapshot, speakBooks(snapshot, nowMs, zone, action.focus))
         is BooksAction.PurchaseOrder -> recordPurchaseOrder(snapshot, action, nowMs)
         is BooksAction.SupplierBill -> recordSupplierBill(snapshot, action, nowMs)
+        is BooksAction.WalkIns -> recordWalkIns(snapshot, action, nowMs)
+        is BooksAction.CounterSale -> recordCounterSale(snapshot, action, nowMs)
+        is BooksAction.Complaint -> recordComplaint(snapshot, action, nowMs)
+        is BooksAction.ShopTask -> recordShopTask(snapshot, action)
+        is BooksAction.TradeContact -> recordTradeContact(snapshot, action)
+        is BooksAction.Production -> recordProduction(snapshot, action, nowMs)
     }
 
     private fun recordMoney(snapshot: BooksSnapshot, action: BooksAction.Money, nowMs: Long): BooksOutcome {
@@ -91,6 +97,7 @@ class BooksEngine(
             advance = action.advance,
             status = OrderStatus.ORDERED,
             atEpochMs = nowMs,
+            deliverEpochMs = action.deliverEpochMs,
         )
         var money = snapshot.money
         if (action.advance > 0) {
@@ -105,8 +112,9 @@ class BooksEngine(
             )
         }
         val balance = orderBalance(action.amount, action.advance)
+        val delivery = action.deliverEpochMs?.let { " Deliver ${formatDueDate(it, zone)}." }.orEmpty()
         val spoken = "Saved on this phone. $item sold to $customer for ${formatRupees(action.amount)}, " +
-            "advance ${formatRupees(action.advance)}, balance ${formatRupees(balance)}. " +
+            "advance ${formatRupees(action.advance)}, balance ${formatRupees(balance)}.$delivery " +
             (if (action.advance > 0) "The advance is money in. " else "") +
             "I did not message anyone."
         return BooksOutcome(snapshot.copy(orders = snapshot.orders + order, money = money), spoken)
@@ -324,8 +332,10 @@ class BooksEngine(
             named.isNotBlank() -> "Saved on this phone. Order for $supplier: $lines. No price was added."
             fromStock.isNotBlank() ->
                 "Saved on this phone. Order for $supplier: $lines. No price was added. I did not message anyone."
-            else ->
-                "Saved on this phone. Labour asked for $lines. No supplier is saved for that, so nobody was messaged."
+            else -> {
+                val who = titleParty(action.requestedBy).ifBlank { "Labour" }
+                "Saved on this phone. $who asked for $lines. No supplier is saved for that, so nobody was messaged."
+            }
         }
         return BooksOutcome(snapshot.copy(purchaseOrders = snapshot.purchaseOrders + order), spoken)
     }
@@ -376,6 +386,132 @@ class BooksEngine(
             snapshot.copy(supplierBills = snapshot.supplierBills + bill, vendorDues = dues),
             spoken,
         )
+    }
+
+    private fun recordWalkIns(snapshot: BooksSnapshot, action: BooksAction.WalkIns, nowMs: Long): BooksOutcome {
+        if (action.count <= 0) return BooksOutcome(snapshot, "I need how many walk-ins. Nothing was saved.")
+        val day = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+            .atStartOfDay(zone).toInstant().toEpochMilli()
+        val existing = snapshot.walkIns.firstOrNull { it.dayEpochMs == day }
+        val count = (existing?.count ?: 0) + action.count
+        val row = WalkInDay(existing?.id ?: ids(), day, count)
+        val rows = if (existing == null) {
+            snapshot.walkIns + row
+        } else {
+            snapshot.walkIns.map { if (it.id == row.id) row else it }
+        }
+        return BooksOutcome(
+            snapshot.copy(walkIns = rows),
+            "Saved on this phone. Today's walk-ins are $count.",
+        )
+    }
+
+    private fun recordCounterSale(
+        snapshot: BooksSnapshot,
+        action: BooksAction.CounterSale,
+        nowMs: Long,
+    ): BooksOutcome {
+        if (action.amount <= 0) return BooksOutcome(snapshot, "I need the sale amount. Nothing was saved.")
+        val item = titleParty(action.item).ifBlank { return BooksOutcome(snapshot, "I need the item. Nothing was saved.") }
+        val sale = CounterSale(ids(), item, action.amount, action.tender, nowMs)
+        val money = snapshot.money + MoneyEntry(
+            id = ids(),
+            direction = MoneyDirection.IN,
+            scope = MoneyScope.BUSINESS,
+            amount = action.amount,
+            party = "Counter",
+            note = "Counter sale $item, ${action.tender.label}",
+            atEpochMs = nowMs,
+        )
+        val spoken = "Saved on this phone. $item sold for ${formatRupees(action.amount)}, " +
+            "${action.tender.label}, at the counter. I did not message anyone."
+        return BooksOutcome(snapshot.copy(sales = snapshot.sales + sale, money = money), spoken)
+    }
+
+    private fun recordComplaint(
+        snapshot: BooksSnapshot,
+        action: BooksAction.Complaint,
+        nowMs: Long,
+    ): BooksOutcome {
+        val customer = titleParty(action.customer).ifBlank {
+            return BooksOutcome(snapshot, "I need who complained. Nothing was saved.")
+        }
+        val issue = action.issue.trim().replace(Regex("""\s+"""), " ")
+        if (issue.length < 3) return BooksOutcome(snapshot, "I need the complaint. Nothing was saved.")
+        val row = ComplaintRecord(ids(), customer, sentenceCase(issue), nowMs)
+        val spoken = "Saved on this phone. Complaint from $customer: ${row.issue}. I did not message anyone."
+        return BooksOutcome(snapshot.copy(complaints = snapshot.complaints + row), spoken)
+    }
+
+    private fun recordShopTask(snapshot: BooksSnapshot, action: BooksAction.ShopTask): BooksOutcome {
+        val title = sentenceCase(action.title).ifBlank {
+            return BooksOutcome(snapshot, "I need what to remember. Nothing was saved.")
+        }
+        val row = ShopTask(ids(), title, action.atEpochMs, action.kind.ifBlank { "work" })
+        val whenLabel = clockLabel(action.atEpochMs, zone)
+        val spoken = "Saved on this phone. Task at $whenLabel: $title."
+        return BooksOutcome(snapshot.copy(tasks = snapshot.tasks + row), spoken)
+    }
+
+    private fun recordTradeContact(snapshot: BooksSnapshot, action: BooksAction.TradeContact): BooksOutcome {
+        if (action.price <= 0) return BooksOutcome(snapshot, "I need the price. Nothing was saved.")
+        val name = titleParty(action.name).ifBlank {
+            return BooksOutcome(snapshot, "I need the name. Nothing was saved.")
+        }
+        val product = titleParty(action.product).ifBlank {
+            return BooksOutcome(snapshot, "I need the product. Nothing was saved.")
+        }
+        val unit = action.unit.trim()
+        val existing = snapshot.contacts.firstOrNull {
+            it.role == action.role && namesMatch(it.name, name) && namesMatch(it.product, product)
+        }
+        val row = TradeContact(
+            id = existing?.id ?: ids(),
+            role = action.role,
+            name = name,
+            product = product,
+            price = action.price,
+            unit = unit.ifBlank { existing?.unit.orEmpty() },
+        )
+        val contacts = if (existing == null) {
+            snapshot.contacts + row
+        } else {
+            snapshot.contacts.map { if (it.id == row.id) row else it }
+        }
+        val each = if (row.unit.isBlank()) "" else " a ${row.unit}"
+        val spoken = "Saved on this phone. ${action.role.label} $name, $product at ${formatRupees(action.price)}$each. " +
+            "I did not message them."
+        return BooksOutcome(snapshot.copy(contacts = contacts), spoken)
+    }
+
+    private fun recordProduction(
+        snapshot: BooksSnapshot,
+        action: BooksAction.Production,
+        nowMs: Long,
+    ): BooksOutcome {
+        val item = titleParty(action.item).ifBlank {
+            return BooksOutcome(snapshot, "I need which job. Nothing was saved.")
+        }
+        val existing = snapshot.production.firstOrNull { namesMatch(it.item, item) }
+        val row = ProductionJob(existing?.id ?: ids(), item, action.stage, nowMs)
+        val jobs = if (existing == null) {
+            snapshot.production + row
+        } else {
+            snapshot.production.map { if (it.id == row.id) row else it }
+        }
+        val orders = snapshot.orders.map { order ->
+            if (namesMatch(order.item, item) &&
+                order.status != OrderStatus.CANCELLED &&
+                order.status != OrderStatus.PAID &&
+                order.status != OrderStatus.DELIVERED
+            ) {
+                order.copy(status = OrderStatus.IN_PRODUCTION)
+            } else {
+                order
+            }
+        }
+        val spoken = "Saved on this phone. $item is in ${action.stage.label}. I did not message anyone."
+        return BooksOutcome(snapshot.copy(production = jobs, orders = orders), spoken)
     }
 
     private data class Settlement(val snapshot: BooksSnapshot, val note: String)
