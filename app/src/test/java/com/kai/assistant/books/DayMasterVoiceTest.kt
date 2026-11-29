@@ -226,6 +226,125 @@ class DayMasterVoiceTest {
     }
 
     @Test
+    fun attendanceSalaryQuoteAndGstStayOnThePhone() {
+        listOf(
+            "Rahul is present today",
+            "Rahul is absent today",
+            "pay Rahul 8000 salary",
+            "Rahul took 2000 advance",
+            "quote Priya a sofa for 40000",
+            "accept Priya's sofa quote",
+            "GST bill for Rahul's sofa",
+        ).forEach { phrase ->
+            val match = router.match(phrase)
+            assertNotNull("\"$phrase\" fell through", match)
+            assertTrue(match!!.command.staysOnDevice())
+            assertTrue(match.command is LocalCommand.Books)
+            assertNull(researchQuery(phrase))
+        }
+    }
+
+    @Test
+    fun attendanceIsOneMarkForTheDay() {
+        val present = apply("Rahul is present today")
+        assertTrue(present.snapshot.attendance.single().present)
+        assertEquals("Rahul", present.snapshot.attendance.single().worker)
+        assertTrue(present.spoken.contains("Rahul is present today"))
+        val absent = engine.apply(present.snapshot, BooksUtterance.parse("Rahul is absent today", now)!!, nowMs)
+        assertEquals(1, absent.snapshot.attendance.size)
+        assertFalse(absent.snapshot.attendance.single().present)
+        assertTrue(absent.spoken.contains("absent"))
+        val loose = books("mark Rahul present") as BooksAction.Attendance
+        assertTrue(loose.present)
+        assertEquals("Rahul", loose.worker)
+        val away = books("Rahul didn't come today") as BooksAction.Attendance
+        assertFalse(away.present)
+    }
+
+    @Test
+    fun salaryIsNotAnAdvance() {
+        val salary = apply("pay Rahul 8000 salary")
+        val paid = salary.snapshot.wages.single()
+        assertEquals(WageKind.SALARY, paid.kind)
+        assertEquals("Rahul", paid.worker)
+        assertEquals(8_000, paid.amount)
+        assertEquals(MoneyDirection.OUT, salary.snapshot.money.single().direction)
+        assertFalse(salary.snapshot.money.single().note.contains("advance", ignoreCase = true))
+        assertTrue(salary.spoken.contains("Salary"))
+        assertTrue(salary.spoken.contains("₹8,000"))
+        assertTrue(salary.spoken.contains("I did not send any money"))
+        val named = books("Rahul salary 8000") as BooksAction.StaffWage
+        assertEquals(WageKind.SALARY, named.kind)
+        val advance = apply("Rahul took 2000 advance")
+        assertEquals(WageKind.ADVANCE, advance.snapshot.wages.single().kind)
+        assertEquals(2_000, advance.snapshot.wages.single().amount)
+        assertTrue(advance.snapshot.money.single().note.contains("Advance"))
+        assertTrue(advance.spoken.contains("advance"))
+        assertFalse(advance.spoken.contains("Salary"))
+        val stillAdvance = books("advance 5000 to Sharma Timber") as BooksAction.Money
+        assertTrue(stillAdvance.note.contains("Advance"))
+        assertEquals("Sharma Timber", stillAdvance.party)
+        val took = books("Rahul took an advance of 2000") as BooksAction.StaffWage
+        assertEquals(WageKind.ADVANCE, took.kind)
+        assertEquals(2_000, took.amount)
+    }
+
+    @Test
+    fun quoteBecomesAnOrderOnlyWhenAccepted() {
+        val quoted = apply("quote Priya a sofa for 40000")
+        val quote = quoted.snapshot.orders.single()
+        assertEquals(OrderStatus.QUOTE, quote.status)
+        assertEquals("Priya", quote.customer)
+        assertEquals("Sofa", quote.item)
+        assertEquals(40_000, quote.amount)
+        assertTrue(quoted.snapshot.money.isEmpty())
+        assertTrue(quoted.spoken.contains("not an order yet"))
+        val again = books("give Priya a quote for a sofa for 40,000") as BooksAction.Quote
+        assertEquals(40_000, again.amount)
+        val early = engine.apply(quoted.snapshot, BooksUtterance.parse("GST bill for Priya's sofa", now)!!, nowMs)
+        assertEquals(quoted.snapshot, early.snapshot)
+        assertTrue(early.spoken.contains("still a quote"))
+        assertTrue(early.spoken.contains("I did not file a return"))
+        val accepted = engine.apply(quoted.snapshot, BooksUtterance.parse("accept Priya's sofa quote", now)!!, nowMs)
+        assertEquals(1, accepted.snapshot.orders.size)
+        assertEquals(OrderStatus.ORDERED, accepted.snapshot.orders.single().status)
+        assertTrue(accepted.spoken.contains("now an order"))
+        assertTrue(accepted.spoken.contains("I did not message anyone"))
+        val loose = books("accept the quote for Priya sofa") as BooksAction.AcceptQuote
+        assertEquals("Priya", loose.customer)
+        assertEquals("Sofa", loose.item)
+    }
+
+    @Test
+    fun gstBillSpeaksTheInclusiveSplitAndSavesNothing() {
+        val (taxable, cgst, sgst) = gstInclusiveSplit(40_000)
+        assertEquals(40_000, taxable + cgst + sgst)
+        assertEquals(3_051, cgst)
+        assertEquals(3_051, sgst)
+        assertEquals("9401", furnitureHsn("Sofa"))
+        assertEquals("9403", furnitureHsn("Bed"))
+        val ordered = apply("Rahul wants a sofa for 45000, advance 10000, deliver Friday")
+        val bill = engine.apply(ordered.snapshot, BooksUtterance.parse("GST bill for Rahul's sofa", now)!!, nowMs)
+        assertEquals(ordered.snapshot, bill.snapshot)
+        val split = gstInclusiveSplit(45_000)
+        assertEquals(45_000, split.first + split.second + split.third)
+        assertTrue(bill.spoken.contains("inclusive of 18% GST"))
+        assertTrue(bill.spoken.contains("CGST"))
+        assertTrue(bill.spoken.contains("SGST"))
+        assertTrue(bill.spoken.contains(formatRupees(split.first)))
+        assertTrue(bill.spoken.contains("HSN 9401"))
+        assertTrue(bill.spoken.contains("I did not file a return"))
+        assertFalse(bill.spoken.contains("http"))
+        val plain = books("gst invoice for Rahul sofa") as BooksAction.GstBill
+        assertEquals("Rahul", plain.customer)
+        assertEquals("Sofa", plain.item)
+        val missing = apply("GST bill for Nobody's table")
+        assertTrue(missing.snapshot.orders.isEmpty())
+        assertTrue(missing.spoken.contains("Nothing was saved"))
+        assertTrue(missing.spoken.contains("I did not file a return"))
+    }
+
+    @Test
     fun olderBooksFileStillLoads() {
         val raw = """{"version":1,"orders":[{"id":"o","customer":"A","item":"Bed","amount":1,"advance":0,"status":"ORDERED","at":1}]}"""
         val snapshot = booksSnapshotFromJson(raw)

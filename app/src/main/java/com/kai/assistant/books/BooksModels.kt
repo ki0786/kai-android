@@ -168,6 +168,24 @@ data class ProductionJob(
     val atEpochMs: Long,
 )
 
+data class AttendanceMark(
+    val id: String,
+    val worker: String,
+    val dayEpochMs: Long,
+    val present: Boolean,
+)
+
+enum class WageKind { SALARY, ADVANCE }
+
+/** A salary payment or a worker advance. Cash leaves the shop; nobody is paid by a transfer. */
+data class WageEntry(
+    val id: String,
+    val worker: String,
+    val amount: Long,
+    val kind: WageKind,
+    val atEpochMs: Long,
+)
+
 /** A supplier's total, the advance already in the books, and what is still unpaid. */
 data class SupplierBillRecord(
     val id: String,
@@ -195,6 +213,8 @@ data class BooksSnapshot(
     val tasks: List<ShopTask> = emptyList(),
     val contacts: List<TradeContact> = emptyList(),
     val production: List<ProductionJob> = emptyList(),
+    val attendance: List<AttendanceMark> = emptyList(),
+    val wages: List<WageEntry> = emptyList(),
 )
 
 enum class SummaryFocus { ALL, OWED_TO_ME, I_OWE, SALES, CASH_TODAY, CASH_WEEK, CASH_MONTH }
@@ -259,6 +279,35 @@ sealed class BooksAction {
     data class Production(
         val item: String,
         val stage: ShopStage,
+    ) : BooksAction()
+
+    data class Attendance(
+        val worker: String,
+        val present: Boolean,
+    ) : BooksAction()
+
+    /** Salary, or a worker advance such as "Rahul took 2000 advance". */
+    data class StaffWage(
+        val worker: String,
+        val amount: Long,
+        val kind: WageKind,
+    ) : BooksAction()
+
+    data class Quote(
+        val customer: String,
+        val item: String,
+        val amount: Long,
+    ) : BooksAction()
+
+    data class AcceptQuote(
+        val customer: String,
+        val item: String,
+    ) : BooksAction()
+
+    /** Read a saved order and speak the 18% inclusive GST split. Saves nothing and files nothing. */
+    data class GstBill(
+        val customer: String,
+        val item: String,
     ) : BooksAction()
 
     data class Labour(

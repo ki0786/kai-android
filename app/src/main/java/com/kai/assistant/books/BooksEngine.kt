@@ -41,6 +41,11 @@ class BooksEngine(
         is BooksAction.ShopTask -> recordShopTask(snapshot, action)
         is BooksAction.TradeContact -> recordTradeContact(snapshot, action)
         is BooksAction.Production -> recordProduction(snapshot, action, nowMs)
+        is BooksAction.Attendance -> recordAttendance(snapshot, action, nowMs)
+        is BooksAction.StaffWage -> recordStaffWage(snapshot, action, nowMs)
+        is BooksAction.Quote -> recordQuote(snapshot, action, nowMs)
+        is BooksAction.AcceptQuote -> acceptQuote(snapshot, action, nowMs)
+        is BooksAction.GstBill -> speakGstBill(snapshot, action)
     }
 
     private fun recordMoney(snapshot: BooksSnapshot, action: BooksAction.Money, nowMs: Long): BooksOutcome {
@@ -386,6 +391,162 @@ class BooksEngine(
             snapshot.copy(supplierBills = snapshot.supplierBills + bill, vendorDues = dues),
             spoken,
         )
+    }
+
+    private fun recordAttendance(
+        snapshot: BooksSnapshot,
+        action: BooksAction.Attendance,
+        nowMs: Long,
+    ): BooksOutcome {
+        val worker = titleParty(action.worker).ifBlank {
+            return BooksOutcome(snapshot, "I need who. Nothing was saved.")
+        }
+        val day = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+            .atStartOfDay(zone).toInstant().toEpochMilli()
+        val existing = snapshot.attendance.firstOrNull { it.dayEpochMs == day && namesMatch(it.worker, worker) }
+        val row = AttendanceMark(existing?.id ?: ids(), worker, day, action.present)
+        val rows = if (existing == null) {
+            snapshot.attendance + row
+        } else {
+            snapshot.attendance.map { if (it.id == row.id) row else it }
+        }
+        val state = if (action.present) "present" else "absent"
+        return BooksOutcome(snapshot.copy(attendance = rows), "Saved on this phone. $worker is $state today.")
+    }
+
+    private fun recordStaffWage(
+        snapshot: BooksSnapshot,
+        action: BooksAction.StaffWage,
+        nowMs: Long,
+    ): BooksOutcome {
+        if (action.amount <= 0) return BooksOutcome(snapshot, "I need the amount. Nothing was saved.")
+        val worker = titleParty(action.worker).ifBlank {
+            return BooksOutcome(snapshot, "I need who. Nothing was saved.")
+        }
+        val advance = action.kind == WageKind.ADVANCE
+        val note = if (advance) "Advance to $worker" else "Salary $worker"
+        val money = snapshot.money + MoneyEntry(
+            id = ids(),
+            direction = MoneyDirection.OUT,
+            scope = MoneyScope.BUSINESS,
+            amount = action.amount,
+            party = worker,
+            note = note,
+            atEpochMs = nowMs,
+        )
+        val wage = WageEntry(ids(), worker, action.amount, action.kind, nowMs)
+        val spoken = if (advance) {
+            "Saved on this phone. $worker took an advance of ${formatRupees(action.amount)}. I did not send any money."
+        } else {
+            "Saved on this phone. Salary ${formatRupees(action.amount)} for $worker. I did not send any money."
+        }
+        return BooksOutcome(snapshot.copy(money = money, wages = snapshot.wages + wage), spoken)
+    }
+
+    private fun recordQuote(snapshot: BooksSnapshot, action: BooksAction.Quote, nowMs: Long): BooksOutcome {
+        if (action.amount <= 0) return BooksOutcome(snapshot, "I need the quote amount. Nothing was saved.")
+        val customer = titleParty(action.customer).ifBlank {
+            return BooksOutcome(snapshot, "I need who the quote is for. Nothing was saved.")
+        }
+        val item = titleParty(action.item).ifBlank {
+            return BooksOutcome(snapshot, "I need the item. Nothing was saved.")
+        }
+        val existing = snapshot.orders.firstOrNull {
+            it.status == OrderStatus.QUOTE && namesMatch(it.customer, customer) && namesMatch(it.item, item)
+        }
+        val order = FurnitureOrder(
+            id = existing?.id ?: ids(),
+            customer = customer,
+            item = item,
+            amount = action.amount,
+            advance = existing?.advance ?: 0,
+            status = OrderStatus.QUOTE,
+            atEpochMs = existing?.atEpochMs ?: nowMs,
+            deliverEpochMs = existing?.deliverEpochMs,
+        )
+        val orders = if (existing == null) {
+            snapshot.orders + order
+        } else {
+            snapshot.orders.map { if (it.id == order.id) order else it }
+        }
+        val spoken = "Saved on this phone. Quote for $customer, $item ${formatRupees(action.amount)}. " +
+            "It is not an order yet. I did not message anyone."
+        return BooksOutcome(snapshot.copy(orders = orders), spoken)
+    }
+
+    private fun acceptQuote(snapshot: BooksSnapshot, action: BooksAction.AcceptQuote, nowMs: Long): BooksOutcome {
+        val customer = titleParty(action.customer)
+        val item = titleParty(action.item)
+        if (customer.isBlank() || item.isBlank()) {
+            return BooksOutcome(snapshot, "I need the customer and the item. Nothing was saved.")
+        }
+        val quote = snapshot.orders.lastOrNull {
+            it.status == OrderStatus.QUOTE && namesMatch(it.customer, customer) && namesMatch(it.item, item)
+        }
+        if (quote == null) {
+            val already = snapshot.orders.any {
+                it.status != OrderStatus.QUOTE &&
+                    it.status != OrderStatus.CANCELLED &&
+                    namesMatch(it.customer, customer) &&
+                    namesMatch(it.item, item)
+            }
+            val spoken = if (already) {
+                "$customer's $item is already an order."
+            } else {
+                "I don't have a $item quote for $customer. Nothing was saved."
+            }
+            return BooksOutcome(snapshot, spoken)
+        }
+        var money = snapshot.money
+        if (quote.advance > 0) {
+            money = money + MoneyEntry(
+                id = ids(),
+                direction = MoneyDirection.IN,
+                scope = MoneyScope.BUSINESS,
+                amount = quote.advance,
+                party = quote.customer,
+                note = "Advance for ${quote.item}",
+                atEpochMs = nowMs,
+            )
+        }
+        val orders = snapshot.orders.map {
+            if (it.id == quote.id) it.copy(status = OrderStatus.ORDERED) else it
+        }
+        val spoken = "Saved on this phone. ${quote.customer}'s ${quote.item} quote is now an order for " +
+            "${formatRupees(quote.amount)}. I did not message anyone."
+        return BooksOutcome(snapshot.copy(orders = orders, money = money), spoken)
+    }
+
+    private fun speakGstBill(snapshot: BooksSnapshot, action: BooksAction.GstBill): BooksOutcome {
+        val customer = titleParty(action.customer)
+        val item = titleParty(action.item)
+        if (customer.isBlank() || item.isBlank()) {
+            return BooksOutcome(snapshot, "I need the customer and the item. Nothing was saved.")
+        }
+        val order = snapshot.orders.lastOrNull {
+            it.status != OrderStatus.QUOTE &&
+                it.status != OrderStatus.CANCELLED &&
+                namesMatch(it.customer, customer) &&
+                namesMatch(it.item, item)
+        }
+        if (order == null) {
+            val quote = snapshot.orders.lastOrNull {
+                it.status == OrderStatus.QUOTE && namesMatch(it.customer, customer) && namesMatch(it.item, item)
+            }
+            val spoken = if (quote != null) {
+                "${quote.customer}'s ${quote.item} is still a quote for ${formatRupees(quote.amount)}. " +
+                    "Accept it before a GST bill. I did not file a return."
+            } else {
+                "I don't have an order for $customer's $item. Nothing was saved. I did not file a return."
+            }
+            return BooksOutcome(snapshot, spoken)
+        }
+        val (taxable, cgst, sgst) = gstInclusiveSplit(order.amount)
+        val hsn = furnitureHsn(order.item)
+        val spoken = "${order.customer}'s ${order.item} is ${formatRupees(order.amount)}, inclusive of 18% GST. " +
+            "Taxable ${formatRupees(taxable)}, CGST ${formatRupees(cgst)}, SGST ${formatRupees(sgst)}, HSN $hsn. " +
+            "I did not file a return."
+        return BooksOutcome(snapshot, spoken)
     }
 
     private fun recordWalkIns(snapshot: BooksSnapshot, action: BooksAction.WalkIns, nowMs: Long): BooksOutcome {

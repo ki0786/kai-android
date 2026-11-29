@@ -69,6 +69,24 @@ fun formatRupees(amount: Long): String {
     return if (amount < 0) "-₹$grouped" else "₹$grouped"
 }
 
+/**
+ * 18% GST already inside [amount]. Taxable + CGST + SGST equals [amount].
+ * CGST and SGST are each 9%, and they differ by at most one rupee so the total still matches.
+ */
+fun gstInclusiveSplit(amount: Long): Triple<Long, Long, Long> {
+    if (amount <= 0) return Triple(0, 0, 0)
+    val taxable = (amount * 100 + 59) / 118
+    val gst = amount - taxable
+    val cgst = gst / 2
+    return Triple(taxable, cgst, gst - cgst)
+}
+
+/** Seats use HSN 9401. Other furniture uses 9403. */
+fun furnitureHsn(item: String): String {
+    val seat = Regex("""\b(sofas?|chairs?|seats?|settees?|recliners?|diwans?)\b""", RegexOption.IGNORE_CASE)
+    return if (seat.containsMatchIn(item)) "9401" else "9403"
+}
+
 fun formatQty(qty: Double): String =
     if (qty % 1.0 == 0.0) qty.toLong().toString() else qty.toString()
 

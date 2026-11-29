@@ -23,6 +23,11 @@ object BooksUtterance {
         markBill(text)?.let { return it }
         bill(text, now)?.let { return it }
         walkIns(text)?.let { return it }
+        attendance(text)?.let { return it }
+        staffWage(text)?.let { return it }
+        shopQuote(text)?.let { return it }
+        acceptQuote(text)?.let { return it }
+        gstBill(text)?.let { return it }
         shopTask(text, now)?.let { return it }
         counterSale(text)?.let { return it }
         order(text, now)?.let { return it }
@@ -235,6 +240,111 @@ object BooksUtterance {
             advance = advance(match),
             deliverEpochMs = deliveryWhen(match.groups["when"]?.value, now),
         )
+    }
+
+    private fun attendance(text: String): BooksAction.Attendance? {
+        val absent = Regex(
+            """^(?:mark\s+)?(?<worker>.+?)\s+(?:did\s+not|didn't|didnt)\s+(?:come|show)(?:\s+today)?$""",
+        ).matchEntire(text)
+        if (absent != null) return attendanceOf(absent.groups["worker"]?.value, present = false)
+        val here = Regex(
+            """^(?:mark\s+)?(?<worker>.+?)\s+(?:came|showed\s+up)(?:\s+in)?(?:\s+today)?$""",
+        ).matchEntire(text)
+        if (here != null) return attendanceOf(here.groups["worker"]?.value, present = true)
+        val marked = Regex(
+            """^(?:mark\s+)?(?<worker>.+?)\s+(?:is|was|as|marked)?\s*(?<state>present|absent|here|away)(?:\s+today)?$""",
+        ).matchEntire(text) ?: return null
+        val present = marked.groups["state"]?.value in setOf("present", "here")
+        return attendanceOf(marked.groups["worker"]?.value, present)
+    }
+
+    private fun attendanceOf(raw: String?, present: Boolean): BooksAction.Attendance? {
+        val worker = raw?.trim().orEmpty()
+        if (worker.isBlank() || worker.any { it.isDigit() }) return null
+        if (worker in setOf("i", "we", "you", "he", "she", "they", "the", "a", "it")) return null
+        return BooksAction.Attendance(titleParty(worker), present)
+    }
+
+    private fun staffWage(text: String): BooksAction.StaffWage? {
+        val advance = listOf(
+            Regex("""^(?<worker>.+?)\s+(?:took|taken|got|has\s+taken)\s+$AMOUNT\s+advance$"""),
+            Regex("""^(?<worker>.+?)\s+(?:took|taken|has\s+taken)\s+(?:an?\s+)?advance\s+(?:of\s+)?$AMOUNT$"""),
+        ).firstNotNullOfOrNull { it.matchEntire(text) }
+        if (advance != null) {
+            val worker = wageWorker(advance.groups["worker"]?.value) ?: return null
+            val amount = amount(advance) ?: return null
+            return BooksAction.StaffWage(worker, amount, WageKind.ADVANCE)
+        }
+        val salary = listOf(
+            Regex("""^(?:pay|paid|paying)\s+(?<worker>.+?)\s+$AMOUNT\s+(?:as\s+)?salary$"""),
+            Regex("""^(?:pay|paid|paying)\s+salary\s+(?:of\s+)?$AMOUNT\s+(?:to|for)\s+(?<worker>.+)$"""),
+            Regex("""^salary\s+(?:for|to|of)\s+(?<worker>.+?)\s+(?:is\s+|of\s+)?$AMOUNT$"""),
+            Regex("""^(?<worker>.+?)(?:'s)?\s+salary\s+(?:is\s+|of\s+)?$AMOUNT$"""),
+        ).firstNotNullOfOrNull { it.matchEntire(text) } ?: return null
+        val worker = wageWorker(salary.groups["worker"]?.value) ?: return null
+        val rupees = amount(salary) ?: return null
+        return BooksAction.StaffWage(worker, rupees, WageKind.SALARY)
+    }
+
+    private fun wageWorker(raw: String?): String? {
+        val worker = raw?.trim().orEmpty().removePrefix("the ")
+        if (worker.isBlank() || worker.any { it.isDigit() }) return null
+        if (worker in setOf("i", "we", "you", "me", "him", "her")) return null
+        return titleParty(worker)
+    }
+
+    private fun shopQuote(text: String): BooksAction.Quote? {
+        val patterns = listOf(
+            Regex(
+                """^give\s+(?<customer>.+?)\s+a\s+quote\s+for\s+""" +
+                    """(?:a\s+|an\s+|the\s+)?(?<item>.+?)\s+for\s+$AMOUNT$""",
+            ),
+            Regex(
+                """^(?:give\s+)?(?:a\s+)?quote\s+(?:for\s+)?(?<customer>.+?)\s+""" +
+                    """(?:a\s+|an\s+|the\s+)?(?<item>.+?)\s+for\s+$AMOUNT$""",
+            ),
+            Regex(
+                """^(?:a\s+)?quotation\s+(?:for\s+)?(?<customer>.+?)\s+""" +
+                    """(?:for\s+)?(?:a\s+|an\s+|the\s+)?(?<item>.+?)\s+(?:for\s+)?$AMOUNT$""",
+            ),
+        )
+        val match = patterns.firstNotNullOfOrNull { it.matchEntire(text) } ?: return null
+        val customer = titleParty(match.groups["customer"]?.value.orEmpty())
+        val item = titleParty(match.groups["item"]?.value.orEmpty())
+        if (customer.isBlank() || item.isBlank() || customer in setOf("I", "We", "A")) return null
+        val rupees = amount(match) ?: return null
+        return BooksAction.Quote(customer, item, rupees)
+    }
+
+    private fun acceptQuote(text: String): BooksAction.AcceptQuote? {
+        val patterns = listOf(
+            Regex(
+                """^accept\s+(?:the\s+)?(?<customer>.+?)(?:'s|’s)\s+(?:a\s+|an\s+|the\s+)?(?<item>.+?)\s+quote$""",
+            ),
+            Regex(
+                """^accept\s+(?:the\s+)?(?<customer>.+?)\s+(?:a\s+|an\s+|the\s+)?(?<item>.+?)\s+quote$""",
+            ),
+            Regex(
+                """^accept\s+(?:the\s+)?quote\s+for\s+(?<customer>.+?)(?:'s|’s)?\s+(?:a\s+|an\s+|the\s+)?(?<item>.+)$""",
+            ),
+        )
+        val match = patterns.firstNotNullOfOrNull { it.matchEntire(text) } ?: return null
+        val customer = titleParty(match.groups["customer"]?.value.orEmpty().removeSuffix("'s").removeSuffix("’s"))
+        val item = titleParty(match.groups["item"]?.value.orEmpty())
+        if (customer.isBlank() || item.isBlank()) return null
+        return BooksAction.AcceptQuote(customer, item)
+    }
+
+    private fun gstBill(text: String): BooksAction.GstBill? {
+        val match = Regex(
+            """^gst\s+(?:bill|invoice)\s+for\s+(?<customer>.+?)(?:'s|’s)\s+(?:a\s+|an\s+|the\s+)?(?<item>.+)$""",
+        ).matchEntire(text) ?: Regex(
+            """^gst\s+(?:bill|invoice)\s+for\s+(?<customer>\S+)\s+(?:a\s+|an\s+|the\s+)?(?<item>.+)$""",
+        ).matchEntire(text) ?: return null
+        val customer = titleParty(match.groups["customer"]?.value.orEmpty())
+        val item = titleParty(match.groups["item"]?.value.orEmpty())
+        if (customer.isBlank() || item.isBlank()) return null
+        return BooksAction.GstBill(customer, item)
     }
 
     private fun walkIns(text: String): BooksAction.WalkIns? {

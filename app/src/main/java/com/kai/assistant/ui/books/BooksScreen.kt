@@ -44,6 +44,7 @@ import com.kai.assistant.books.DueState
 import com.kai.assistant.books.MoneyDirection
 import com.kai.assistant.books.MoneyScope
 import com.kai.assistant.books.OrderStatus
+import com.kai.assistant.books.WageKind
 import com.kai.assistant.books.clockLabel
 import com.kai.assistant.books.dueOnDayOfMonth
 import com.kai.assistant.books.dueState
@@ -329,6 +330,20 @@ private fun ShopSection(snapshot: BooksSnapshot, zone: ZoneId, now: Long) {
         Text("Production", style = MaterialTheme.typography.titleMedium)
         snapshot.production.asReversed().take(8).forEach { job ->
             Text("${job.item} · ${job.stage.label}")
+        }
+    }
+    val todayAttendance = snapshot.attendance.filter { it.dayEpochMs == today }
+    if (todayAttendance.isNotEmpty()) {
+        Text("Attendance today", style = MaterialTheme.typography.titleMedium)
+        todayAttendance.forEach { mark ->
+            Text("${mark.worker} · ${if (mark.present) "present" else "absent"}")
+        }
+    }
+    if (snapshot.wages.isNotEmpty()) {
+        Text("Salary and advances", style = MaterialTheme.typography.titleMedium)
+        snapshot.wages.asReversed().take(8).forEach { wage ->
+            val kind = if (wage.kind == WageKind.ADVANCE) "advance" else "salary"
+            Text("${wage.worker} · $kind · ${formatRupees(wage.amount)}")
         }
     }
 }

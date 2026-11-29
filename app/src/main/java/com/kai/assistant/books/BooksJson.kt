@@ -21,6 +21,8 @@ fun BooksSnapshot.toJson(): JSONObject = JSONObject()
     .put("tasks", tasks.toJson { it.toJson() })
     .put("contacts", contacts.toJson { it.toJson() })
     .put("production", production.toJson { it.toJson() })
+    .put("attendance", attendance.toJson { it.toJson() })
+    .put("wages", wages.toJson { it.toJson() })
 
 fun booksSnapshotFromJson(raw: String): BooksSnapshot {
     val json = JSONObject(raw)
@@ -41,6 +43,8 @@ fun booksSnapshotFromJson(raw: String): BooksSnapshot {
         tasks = json.optJSONArray("tasks").toList { taskFromJson(it) },
         contacts = json.optJSONArray("contacts").toList { contactFromJson(it) },
         production = json.optJSONArray("production").toList { productionFromJson(it) },
+        attendance = json.optJSONArray("attendance").toList { attendanceFromJson(it) },
+        wages = json.optJSONArray("wages").toList { wageFromJson(it) },
     )
 }
 
@@ -291,6 +295,32 @@ private fun productionFromJson(json: JSONObject): ProductionJob? {
     if (id.isBlank()) return null
     val stage = enumOrNull<ShopStage>(json.optString("stage")) ?: return null
     return ProductionJob(id, json.optString("item"), stage, json.optLong("at"))
+}
+
+private fun AttendanceMark.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("worker", worker)
+    .put("day", dayEpochMs)
+    .put("present", present)
+
+private fun attendanceFromJson(json: JSONObject): AttendanceMark? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    return AttendanceMark(id, json.optString("worker"), json.optLong("day"), json.optBoolean("present"))
+}
+
+private fun WageEntry.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("worker", worker)
+    .put("amount", amount)
+    .put("kind", kind.name)
+    .put("at", atEpochMs)
+
+private fun wageFromJson(json: JSONObject): WageEntry? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    val kind = enumOrNull<WageKind>(json.optString("kind")) ?: return null
+    return WageEntry(id, json.optString("worker"), json.optLong("amount"), kind, json.optLong("at"))
 }
 
 private fun billFromJson(json: JSONObject): Bill? {
