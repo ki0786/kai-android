@@ -27,6 +27,7 @@ fun BooksSnapshot.toJson(): JSONObject = JSONObject()
     .put("pieces", pieces.toJson { it.toJson() })
     .put("dues", dues.toJson { it.toJson() })
     .put("shop", shop.toJson())
+    .put("workers", workers.toJson { it.toJson() })
 
 fun booksSnapshotFromJson(raw: String): BooksSnapshot {
     val json = JSONObject(raw)
@@ -53,6 +54,7 @@ fun booksSnapshotFromJson(raw: String): BooksSnapshot {
         pieces = json.optJSONArray("pieces").toList { pieceFromJson(it) },
         dues = json.optJSONArray("dues").toList { dueFromJson(it) },
         shop = shopFromJson(json.optJSONObject("shop")),
+        workers = json.optJSONArray("workers").toList { workerFromJson(it) },
     )
 }
 
@@ -298,6 +300,20 @@ private fun TradeContact.toJson(): JSONObject = JSONObject()
     .put("product", product)
     .put("price", price)
     .put("unit", unit)
+    .put("shop", shop)
+    .put("phone", phone)
+    .put("lines", lines.toJson { it.toJson() })
+
+private fun PriceLine.toJson(): JSONObject = JSONObject()
+    .put("product", product)
+    .put("price", price)
+    .put("unit", unit)
+
+private fun priceLineFromJson(json: JSONObject): PriceLine? {
+    val product = json.optString("product")
+    if (product.isBlank()) return null
+    return PriceLine(product, json.optLong("price"), json.optString("unit"))
+}
 
 private fun contactFromJson(json: JSONObject): TradeContact? {
     val id = json.optString("id")
@@ -310,7 +326,26 @@ private fun contactFromJson(json: JSONObject): TradeContact? {
         product = json.optString("product"),
         price = json.optLong("price"),
         unit = json.optString("unit"),
+        shop = json.optString("shop"),
+        phone = json.optString("phone"),
+        lines = json.optJSONArray("lines").toList { priceLineFromJson(it) },
     )
+}
+
+private fun ShopWorker.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("name", name)
+    .put("phone", phone)
+    .put("role", role.name)
+    .put("pay", pay.name)
+    .put("rate", rate)
+
+private fun workerFromJson(json: JSONObject): ShopWorker? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    val role = enumOrNull<ShopRole>(json.optString("role")) ?: return null
+    val pay = enumOrNull<PayBasis>(json.optString("pay")) ?: return null
+    return ShopWorker(id, json.optString("name"), json.optString("phone"), role, pay, json.optLong("rate"))
 }
 
 private fun ProductionJob.toJson(): JSONObject = JSONObject()

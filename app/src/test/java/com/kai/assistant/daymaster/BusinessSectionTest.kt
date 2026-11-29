@@ -3,6 +3,10 @@ package com.kai.assistant.daymaster
 import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksEngine
 import com.kai.assistant.books.DueParty
+import com.kai.assistant.books.PayBasis
+import com.kai.assistant.books.PriceLine
+import com.kai.assistant.books.ShopRole
+import com.kai.assistant.books.TradeRole
 import com.kai.assistant.books.BooksSnapshot
 import com.kai.assistant.books.BooksStore
 import com.kai.assistant.books.FurnitureOrder
@@ -203,5 +207,82 @@ class BusinessSectionTest {
             BusinessPage.MoneyDue,
             BusinessSection.open(BusinessPlace(Workplace.Factory), BusinessPage.MoneyDue).page,
         )
+    }
+
+    @Test
+    fun threeDayMasterScreensExposeTheirLabels() {
+        assertEquals(BusinessPage.Materials, BusinessSection.page(BusinessTab.Materials))
+        assertEquals(BusinessPage.Staff, BusinessSection.page(BusinessTab.Staff))
+        assertEquals(DayMasterScreens.Materials.title, BusinessPage.Materials.title)
+        assertEquals("Morning material run", DayMasterScreens.Materials.subtitle)
+        assertEquals("+ Add", DayMasterScreens.Materials.add)
+        assertEquals("Share worker link", DayMasterScreens.Materials.share)
+        assertEquals("Auto-order", DayMasterScreens.Materials.autoOrder)
+        assertEquals("TODAY'S REQUIRED MATERIALS", DayMasterScreens.Materials.heading)
+        assertEquals("No requests yet. Share the worker link or tap Add.", DayMasterScreens.Materials.empty)
+
+        assertEquals(DayMasterScreens.Staff.title, BusinessPage.Staff.title)
+        assertEquals("2 active staff", DayMasterScreens.Staff.active(2))
+        assertEquals("+ Add", DayMasterScreens.Staff.add)
+        assertEquals("unmarked", DayMasterScreens.Staff.unmarked)
+        assertEquals("Save worker", DayMasterScreens.Staff.save)
+        assertEquals("Worker name", DayMasterScreens.Staff.name)
+        assertEquals("Phone", DayMasterScreens.Staff.phone)
+        assertEquals("Role", DayMasterScreens.Staff.role)
+        assertEquals("Rate", DayMasterScreens.Staff.rate)
+        assertEquals("All", DayMasterScreens.Staff.roles.first())
+        assertTrue(DayMasterScreens.Staff.roles.contains("Polish"))
+        assertTrue(DayMasterScreens.Staff.pay.containsAll(listOf("Daily", "Monthly", "Per piece")))
+        assertEquals("₹/pc", PayBasis.PIECE.per)
+        assertEquals("₹/mo", PayBasis.MONTHLY.per)
+        assertEquals("R", BusinessDesk.initial("Raju"))
+        assertEquals("₹800/pc", BusinessDesk.rateLabel(PayBasis.PIECE, 800))
+
+        assertEquals(DayMasterScreens.Network.title, BusinessPage.Contacts.title)
+        assertEquals("Buyers, suppliers & live price comparison", DayMasterScreens.Network.subtitle)
+        assertEquals(listOf("Buyers", "Suppliers", "Compare"), DayMasterScreens.Network.tabs)
+        assertEquals("Call", DayMasterScreens.Network.call)
+        assertEquals("WhatsApp", DayMasterScreens.Network.whatsApp)
+        assertEquals("Edit", DayMasterScreens.Network.edit)
+        assertEquals("Delete", DayMasterScreens.Network.delete)
+        assertEquals("Shop name", DayMasterScreens.Network.shop)
+        assertEquals("Person", DayMasterScreens.Network.person)
+
+        val zone = ZoneId.of("Asia/Kolkata")
+        val now = java.time.ZonedDateTime.of(2026, 11, 29, 17, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val file = File.createTempFile("kai-books", ".json")
+        file.deleteOnExit()
+        val store = BooksStore(file, BooksEngine(zone))
+        val worker = BusinessDesk.worker("Raju", "9811111111", ShopRole.POLISH, PayBasis.PIECE, "40")
+        assertNotNull(worker)
+        store.apply(worker!!, now)
+        val savedWorker = booksSnapshotFromJson(file.readText()).workers.single()
+        assertEquals("Raju", savedWorker.name)
+        assertEquals(ShopRole.POLISH, savedWorker.role)
+        assertEquals(PayBasis.PIECE, savedWorker.pay)
+        assertEquals(40, savedWorker.rate)
+        assertEquals("unmarked", BusinessDesk.attendanceWord(store.books.value, "Raju", now, zone))
+        assertTrue(store.books.value.money.isEmpty())
+
+        val contact = BusinessDesk.network(
+            TradeRole.SUPPLIER,
+            "Ravi Timber",
+            "Ravi",
+            "9800000001",
+            listOf(PriceLine("Teak", 1500, "sheet")),
+        )
+        assertNotNull(contact)
+        store.apply(contact!!, now)
+        val saved = booksSnapshotFromJson(file.readText()).contacts.single()
+        assertEquals("Ravi Timber", saved.shop)
+        assertEquals("Ravi", saved.name)
+        assertEquals("9800000001", saved.phone)
+        assertEquals("Teak", saved.lines.single().product)
+        assertEquals(1500, saved.lines.single().price)
+        val compared = BusinessDesk.compare(store.books.value.contacts)
+        assertEquals("Teak", compared.single().product)
+        assertEquals("Ravi" to 1500L, compared.single().offers.single())
+        store.apply(BooksAction.DeleteContact(saved.id), now)
+        assertTrue(booksSnapshotFromJson(file.readText()).contacts.isEmpty())
     }
 }

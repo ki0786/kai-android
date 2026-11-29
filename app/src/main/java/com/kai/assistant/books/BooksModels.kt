@@ -149,7 +149,14 @@ enum class TradeRole(val label: String) {
     BUYER("Buyer"),
 }
 
-/** Someone who sells to the shop, or buys from it, and the price they named. */
+/** One product and the price a buyer or supplier named. */
+data class PriceLine(
+    val product: String,
+    val price: Long,
+    val unit: String,
+)
+
+/** Someone who sells to the shop, or buys from it, and the prices they named. */
 data class TradeContact(
     val id: String,
     val role: TradeRole,
@@ -157,6 +164,34 @@ data class TradeContact(
     val product: String,
     val price: Long,
     val unit: String,
+    val shop: String = "",
+    val phone: String = "",
+    val lines: List<PriceLine> = emptyList(),
+)
+
+enum class ShopRole(val label: String) {
+    CARPENTER("Carpenter"),
+    POLISH("Polish"),
+    UPHOLSTERY("Upholstery"),
+    HELPER("Helper"),
+    SUPERVISOR("Supervisor"),
+    DELIVERY("Delivery"),
+}
+
+enum class PayBasis(val label: String, val per: String) {
+    DAILY("Daily", "₹/day"),
+    MONTHLY("Monthly", "₹/mo"),
+    PIECE("Per piece", "₹/pc"),
+}
+
+/** A factory worker. Rate is what Kaif pays them. Saving one does not send money. */
+data class ShopWorker(
+    val id: String,
+    val name: String,
+    val phone: String,
+    val role: ShopRole,
+    val pay: PayBasis,
+    val rate: Long,
 )
 
 enum class ShopStage(val label: String) {
@@ -269,6 +304,7 @@ data class BooksSnapshot(
     val pieces: List<PieceLog> = emptyList(),
     val dues: List<MoneyDue> = emptyList(),
     val shop: ShopSettings = ShopSettings(),
+    val workers: List<ShopWorker> = emptyList(),
 )
 
 enum class SummaryFocus { ALL, OWED_TO_ME, I_OWE, SALES, CASH_TODAY, CASH_WEEK, CASH_MONTH }
@@ -335,7 +371,24 @@ sealed class BooksAction {
         val product: String,
         val price: Long,
         val unit: String,
+        val shop: String = "",
+        val phone: String = "",
+        val id: String = "",
+        val lines: List<PriceLine> = emptyList(),
     ) : BooksAction()
+
+    data class DeleteContact(val id: String) : BooksAction()
+
+    data class SaveWorker(
+        val name: String,
+        val phone: String,
+        val role: ShopRole,
+        val pay: PayBasis,
+        val rate: Long,
+    ) : BooksAction()
+
+    /** Name a saved supplier on today's unassigned material requests. Does not message anyone. */
+    data object AutoOrder : BooksAction()
 
     data class Production(
         val item: String,

@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -30,6 +32,19 @@ object DayMasterColors {
     val Muted = Color(0xFF9AABC8)
     val Accent = Color(0xFF7EB6FF)
     val Gold = Color(0xFFE4B15A)
+    val Teal = Color(0xFF2DD4BF)
+    val Purple = Color(0xFF8B5CF6)
+}
+
+@Composable
+fun DayMasterButton(label: String, color: Color, onClick: () -> Unit, ink: Color = DayMasterColors.NavyDeep) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = ink),
+    ) {
+        Text(label, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 @Composable

@@ -6,10 +6,16 @@ import com.kai.assistant.books.DueParty
 import com.kai.assistant.books.MoneyDirection
 import com.kai.assistant.books.MoneyScope
 import com.kai.assistant.books.OrderStatus
+import com.kai.assistant.books.PayBasis
+import com.kai.assistant.books.PriceLine
+import com.kai.assistant.books.ShopRole
 import com.kai.assistant.books.ShopStage
 import com.kai.assistant.books.Tender
+import com.kai.assistant.books.TradeContact
 import com.kai.assistant.books.TradeRole
 import com.kai.assistant.books.WageKind
+import com.kai.assistant.books.formatRupees
+import com.kai.assistant.books.namesMatch
 import com.kai.assistant.books.owedToOwner
 import java.time.Instant
 import java.time.LocalDate
@@ -27,10 +33,10 @@ enum class BusinessPage(val title: String) {
     Quotes("Quotes"),
     Complaints("After-sales"),
     Tasks("Today's tasks"),
-    Contacts("Buyers & suppliers"),
+    Contacts("Network & Pricing"),
     Make("Make"),
-    Materials("Materials"),
-    Staff("Staff"),
+    Materials("Daily Materials"),
+    Staff("Workers & Payroll"),
     Gst("GST bill"),
     NoteOrder("Note down order"),
     Catalogue("Catalogue"),
@@ -186,6 +192,55 @@ object BusinessSection {
     }
 }
 
+/** Labels the three Day Master screens draw. Tests read these so the words cannot drift. */
+object DayMasterScreens {
+    object Materials {
+        const val title = "Daily Materials"
+        const val subtitle = "Morning material run"
+        const val add = "+ Add"
+        const val share = "Share worker link"
+        const val autoOrder = "Auto-order"
+        const val heading = "TODAY'S REQUIRED MATERIALS"
+        const val empty = "No requests yet. Share the worker link or tap Add."
+        const val shareNote = "The worker link stays on this phone. I did not send it."
+    }
+
+    object Staff {
+        const val title = "Workers & Payroll"
+        const val add = "+ Add"
+        const val unmarked = "unmarked"
+        const val save = "Save worker"
+        const val name = "Worker name"
+        const val phone = "Phone"
+        const val role = "Role"
+        const val rate = "Rate"
+        val roles = listOf("All") + ShopRole.entries.map { it.label }
+        val pay = PayBasis.entries.map { it.label }
+        fun active(count: Int) = "$count active staff"
+    }
+
+    object Network {
+        const val title = "Network & Pricing"
+        const val subtitle = "Buyers, suppliers & live price comparison"
+        val tabs = listOf("Buyers", "Suppliers", "Compare")
+        const val call = "Call"
+        const val whatsApp = "WhatsApp"
+        const val edit = "Edit"
+        const val delete = "Delete"
+        const val shop = "Shop name"
+        const val person = "Person"
+        const val phone = "Phone"
+        const val product = "Product"
+        const val price = "Price"
+        const val save = "Save contact"
+    }
+}
+
+data class ComparedPrice(
+    val product: String,
+    val offers: List<Pair<String, Long>>,
+)
+
 /** Turns a Business form into the same books action a voice phrase would save. */
 object BusinessDesk {
     fun walkIns(groups: Int): BooksAction? =
@@ -282,6 +337,80 @@ object BusinessDesk {
         if (name.isBlank() || product.isBlank() || rupees <= 0) return null
         return BooksAction.TradeContact(role, name.trim(), product.trim(), rupees, unit.trim())
     }
+
+    fun network(
+        role: TradeRole,
+        shop: String,
+        person: String,
+        phone: String,
+        lines: List<PriceLine>,
+        id: String = "",
+    ): BooksAction? {
+        val priced = lines.filter { it.product.isNotBlank() && it.price > 0 }
+        val personName = person.trim()
+        if (personName.isBlank() || priced.isEmpty()) return null
+        val first = priced.first()
+        return BooksAction.TradeContact(
+            role = role,
+            name = personName,
+            product = first.product,
+            price = first.price,
+            unit = first.unit,
+            shop = shop.trim(),
+            phone = phone.trim(),
+            id = id,
+            lines = priced,
+        )
+    }
+
+    fun worker(name: String, phone: String, role: ShopRole, pay: PayBasis, rate: String): BooksAction? {
+        val rupees = rupees(rate) ?: return null
+        if (name.isBlank() || rupees <= 0) return null
+        return BooksAction.SaveWorker(name.trim(), phone.trim(), role, pay, rupees)
+    }
+
+    fun autoOrder(): BooksAction = BooksAction.AutoOrder
+
+    fun rateLabel(pay: PayBasis, rate: Long): String = "${formatRupees(rate)}${pay.per.removePrefix("₹")}"
+
+    fun initial(name: String): String =
+        name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+
+    fun attendanceWord(snapshot: BooksSnapshot, worker: String, nowMs: Long, zone: ZoneId): String {
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val mark = snapshot.attendance.firstOrNull { saved ->
+            namesMatch(saved.worker, worker) &&
+                Instant.ofEpochMilli(saved.dayEpochMs).atZone(zone).toLocalDate() == today
+        }
+        return when {
+            mark == null -> DayMasterScreens.Staff.unmarked
+            mark.present -> "present"
+            else -> "absent"
+        }
+    }
+
+    fun todayRequests(snapshot: BooksSnapshot, nowMs: Long, zone: ZoneId) =
+        snapshot.purchaseOrders.filter {
+            Instant.ofEpochMilli(it.atEpochMs).atZone(zone).toLocalDate() ==
+                Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        }
+
+    fun compare(contacts: List<TradeContact>): List<ComparedPrice> {
+        val rows = contacts.filter { it.role == TradeRole.SUPPLIER }.flatMap { contact ->
+            val lines = contact.lines.ifEmpty {
+                listOf(PriceLine(contact.product, contact.price, contact.unit))
+            }
+            lines.filter { it.product.isNotBlank() && it.price > 0 }.map { line -> line to contact.name }
+        }
+        return rows.groupBy { namesMatchKey(it.first.product) }.map { (_, group) ->
+            ComparedPrice(
+                product = group.first().first.product,
+                offers = group.map { it.second to it.first.price }.sortedBy { it.second },
+            )
+        }.sortedBy { it.product.lowercase() }
+    }
+
+    private fun namesMatchKey(product: String) = product.trim().lowercase()
 
     fun stock(item: String, qty: String, unit: String, supplier: String, reorder: String): BooksAction? {
         if (item.isBlank()) return null

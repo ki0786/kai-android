@@ -49,6 +49,9 @@ class BooksEngine(
         is BooksAction.Complaint -> recordComplaint(snapshot, action, nowMs)
         is BooksAction.ShopTask -> recordShopTask(snapshot, action)
         is BooksAction.TradeContact -> recordTradeContact(snapshot, action)
+        is BooksAction.DeleteContact -> deleteContact(snapshot, action)
+        is BooksAction.SaveWorker -> recordWorker(snapshot, action)
+        is BooksAction.AutoOrder -> autoOrder(snapshot)
         is BooksAction.Production -> recordProduction(snapshot, action, nowMs)
         is BooksAction.Attendance -> recordAttendance(snapshot, action, nowMs)
         is BooksAction.StaffWage -> recordStaffWage(snapshot, action, nowMs)
@@ -755,16 +758,30 @@ class BooksEngine(
             return BooksOutcome(snapshot, "I need the product. Nothing was saved.")
         }
         val unit = action.unit.trim()
-        val existing = snapshot.contacts.firstOrNull {
-            it.role == action.role && namesMatch(it.name, name) && namesMatch(it.product, product)
+        val existing = snapshot.contacts.firstOrNull { saved ->
+            if (action.id.isNotBlank()) saved.id == action.id
+            else saved.role == action.role && namesMatch(saved.name, name) && namesMatch(saved.product, product)
         }
+        val editing = action.id.isNotBlank()
+        val line = PriceLine(product, action.price, unit.ifBlank { existing?.unit.orEmpty() })
+        val lines = when {
+            editing && action.lines.isNotEmpty() -> action.lines
+            else -> {
+                val kept = (existing?.lines.orEmpty()).filter { !namesMatch(it.product, product) }
+                kept + line
+            }
+        }
+        val first = lines.first()
         val row = TradeContact(
             id = existing?.id ?: ids(),
             role = action.role,
             name = name,
-            product = product,
-            price = action.price,
-            unit = unit.ifBlank { existing?.unit.orEmpty() },
+            product = first.product,
+            price = first.price,
+            unit = first.unit,
+            shop = if (editing) action.shop.trim() else action.shop.trim().ifBlank { existing?.shop.orEmpty() },
+            phone = if (editing) action.phone.trim() else action.phone.trim().ifBlank { existing?.phone.orEmpty() },
+            lines = lines,
         )
         val contacts = if (existing == null) {
             snapshot.contacts + row
@@ -775,6 +792,67 @@ class BooksEngine(
         val spoken = "Saved on this phone. ${action.role.label} $name, $product at ${formatRupees(action.price)}$each. " +
             "I did not message them."
         return BooksOutcome(snapshot.copy(contacts = contacts), spoken)
+    }
+
+    private fun deleteContact(snapshot: BooksSnapshot, action: BooksAction.DeleteContact): BooksOutcome {
+        val next = snapshot.contacts.filter { it.id != action.id }
+        if (next.size == snapshot.contacts.size) {
+            return BooksOutcome(snapshot, "I could not find that contact. Nothing was saved.")
+        }
+        return BooksOutcome(
+            snapshot.copy(contacts = next),
+            "Saved on this phone. That contact is removed. I did not message them.",
+        )
+    }
+
+    private fun recordWorker(snapshot: BooksSnapshot, action: BooksAction.SaveWorker): BooksOutcome {
+        val name = titleParty(action.name).ifBlank {
+            return BooksOutcome(snapshot, "I need the worker's name. Nothing was saved.")
+        }
+        if (action.rate <= 0) return BooksOutcome(snapshot, "I need the rate. Nothing was saved.")
+        val existing = snapshot.workers.firstOrNull { namesMatch(it.name, name) }
+        val row = ShopWorker(
+            id = existing?.id ?: ids(),
+            name = name,
+            phone = action.phone.trim(),
+            role = action.role,
+            pay = action.pay,
+            rate = action.rate,
+        )
+        val workers = if (existing == null) {
+            snapshot.workers + row
+        } else {
+            snapshot.workers.map { if (it.id == row.id) row else it }
+        }
+        return BooksOutcome(
+            snapshot.copy(workers = workers),
+            "Saved on this phone. $name, ${row.role.label}, ${formatRupees(row.rate)}${row.pay.per.removePrefix("₹")}. " +
+                "I did not send any money.",
+        )
+    }
+
+    private fun autoOrder(snapshot: BooksSnapshot): BooksOutcome {
+        if (snapshot.purchaseOrders.isEmpty()) {
+            return BooksOutcome(snapshot, "No requests yet. Share the worker link or tap Add.")
+        }
+        var named = 0
+        val orders = snapshot.purchaseOrders.map { order ->
+            if (order.supplier.isNotBlank() && order.supplier != "Not assigned") return@map order
+            val supplier = supplierFromStock(snapshot, order.lines)
+            if (supplier.isBlank()) order else {
+                named += 1
+                order.copy(supplier = supplier)
+            }
+        }
+        val spoken = when {
+            named > 0 ->
+                "Saved on this phone. Auto-order used $named saved supplier${if (named == 1) "" else "s"}. " +
+                    "I did not message anyone and I did not send money."
+            orders.any { it.supplier.isBlank() || it.supplier == "Not assigned" } ->
+                "No supplier is saved for that, so nobody was messaged."
+            else -> "Those requests already name a saved supplier. I did not message anyone."
+        }
+        return BooksOutcome(snapshot.copy(purchaseOrders = orders), spoken)
     }
 
     private fun recordProduction(

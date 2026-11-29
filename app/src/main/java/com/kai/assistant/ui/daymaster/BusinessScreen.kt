@@ -53,9 +53,7 @@ import com.kai.assistant.books.BooksStore
 import com.kai.assistant.books.OrderStatus
 import com.kai.assistant.books.ShopStage
 import com.kai.assistant.books.Tender
-import com.kai.assistant.books.TradeRole
 import com.kai.assistant.books.clockLabel
-import com.kai.assistant.books.formatQty
 import com.kai.assistant.books.formatRupees
 import com.kai.assistant.books.orderBalance
 import com.kai.assistant.daymaster.BusinessDesk
@@ -217,10 +215,12 @@ fun BusinessScreen(onBack: () -> Unit) {
                     BusinessPage.Quotes -> QuotesPage(snapshot, ::save)
                     BusinessPage.Complaints -> ComplaintsPage(snapshot, ::save)
                     BusinessPage.Tasks -> TasksPage(snapshot, now, zone, ::save)
-                    BusinessPage.Contacts -> ContactsPage(snapshot, ::save)
+                    BusinessPage.Contacts -> NetworkPricingPage(snapshot, ::save)
                     BusinessPage.Make -> MakePage(snapshot, ::save)
-                    BusinessPage.Materials -> MaterialsPage(snapshot, ::save)
-                    BusinessPage.Staff -> StaffPage(snapshot, now, zone, ::save)
+                    BusinessPage.Materials -> DailyMaterialsPage(snapshot, now, zone, ::save) { note ->
+                        message = note
+                    }
+                    BusinessPage.Staff -> WorkersPayrollPage(snapshot, now, zone, ::save)
                     BusinessPage.Gst -> GstPage(gstCustomer, gstItem, onCustomer = { gstCustomer = it }, onItem = { gstItem = it }, save = ::save)
                     BusinessPage.Catalogue -> CataloguePage(snapshot, ::save)
                     BusinessPage.PieceRate -> PieceRatePage(snapshot, ::save)
@@ -441,29 +441,6 @@ private fun TasksPage(
 }
 
 @Composable
-private fun ContactsPage(snapshot: BooksSnapshot, save: (BooksAction?) -> Unit) {
-    var role by remember { mutableStateOf(TradeRole.SUPPLIER) }
-    var name by remember { mutableStateOf("") }
-    var product by remember { mutableStateOf("") }
-    var price by remember { mutableStateOf("") }
-    var unit by remember { mutableStateOf("sheet") }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TradeRole.entries.forEach { choice ->
-            FilterChip(selected = role == choice, onClick = { role = choice }, label = { Text(choice.label) })
-        }
-    }
-    NameField(name, { name = it }, "Name")
-    NameField(product, { product = it }, "Product")
-    NameField(price, { price = it }, "Price")
-    NameField(unit, { unit = it }, "Unit")
-    Button(onClick = { save(BusinessDesk.contact(role, name, product, price, unit)) }) { Text("Save contact") }
-    snapshot.contacts.asReversed().take(12).forEach { contact ->
-        val each = if (contact.unit.isBlank()) "" else " a ${contact.unit}"
-        Text("${contact.role.label} ${contact.name} · ${contact.product} · ${formatRupees(contact.price)}$each")
-    }
-}
-
-@Composable
 private fun MakePage(snapshot: BooksSnapshot, save: (BooksAction?) -> Unit) {
     var item by remember { mutableStateOf("") }
     var stage by remember { mutableStateOf(ShopStage.DESIGN) }
@@ -482,67 +459,6 @@ private fun MakePage(snapshot: BooksSnapshot, save: (BooksAction?) -> Unit) {
             TextButton(onClick = { save(BusinessDesk.production(job.item, next)) }) { Text(next.label) }
         }
         HorizontalDivider()
-    }
-}
-
-@Composable
-private fun MaterialsPage(snapshot: BooksSnapshot, save: (BooksAction?) -> Unit) {
-    var item by remember { mutableStateOf("") }
-    var qty by remember { mutableStateOf("") }
-    var unit by remember { mutableStateOf("sheets") }
-    var supplier by remember { mutableStateOf("") }
-    var reorder by remember { mutableStateOf("0") }
-    var request by remember { mutableStateOf("") }
-    Text("Stock", style = MaterialTheme.typography.titleMedium)
-    NameField(item, { item = it }, "Material")
-    NameField(qty, { qty = it }, "Quantity")
-    NameField(unit, { unit = it }, "Unit")
-    NameField(supplier, { supplier = it }, "Supplier")
-    NameField(reorder, { reorder = it }, "Reorder at")
-    Button(onClick = { save(BusinessDesk.stock(item, qty, unit, supplier, reorder)) }) { Text("Save stock") }
-    snapshot.materials.forEach { row ->
-        Text("${row.item} · ${formatQty(row.qty)} ${row.unit} · ${row.supplier}")
-    }
-    Text("Ask for materials", style = MaterialTheme.typography.titleMedium)
-    NameField(request, { request = it }, "What is needed")
-    Text("No price is stored.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Button(onClick = { save(BusinessDesk.materialRequest(request)) }) { Text("Save request") }
-    snapshot.purchaseOrders.asReversed().take(8).forEach { order ->
-        Text("${order.lines} · ${order.supplier}")
-    }
-}
-
-@Composable
-private fun StaffPage(
-    snapshot: BooksSnapshot,
-    now: Long,
-    zone: ZoneId,
-    save: (BooksAction?) -> Unit,
-) {
-    var worker by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    NameField(worker, { worker = it }, "Worker")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { save(BusinessDesk.attendance(worker, true)) }) { Text("Present") }
-        OutlinedButton(onClick = { save(BusinessDesk.attendance(worker, false)) }) { Text("Absent") }
-    }
-    NameField(amount, { amount = it }, "Amount")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { save(BusinessDesk.salary(worker, amount)) }) { Text("Pay salary") }
-        OutlinedButton(onClick = { save(BusinessDesk.advance(worker, amount)) }) { Text("Record advance") }
-    }
-    val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        .atStartOfDay(zone).toInstant().toEpochMilli()
-    val marks = snapshot.attendance.filter { it.dayEpochMs == today }
-    if (marks.isNotEmpty()) {
-        Text("Today", style = MaterialTheme.typography.titleMedium)
-        marks.forEach { mark ->
-            Text("${mark.worker} · ${if (mark.present) "present" else "absent"}")
-        }
-    }
-    snapshot.wages.asReversed().take(12).forEach { wage ->
-        val kind = if (wage.kind == com.kai.assistant.books.WageKind.SALARY) "salary" else "advance"
-        Text("${wage.worker} · $kind · ${formatRupees(wage.amount)}")
     }
 }
 
