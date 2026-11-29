@@ -222,6 +222,12 @@ fun BusinessScreen(onBack: () -> Unit) {
                     BusinessPage.Materials -> MaterialsPage(snapshot, ::save)
                     BusinessPage.Staff -> StaffPage(snapshot, now, zone, ::save)
                     BusinessPage.Gst -> GstPage(gstCustomer, gstItem, onCustomer = { gstCustomer = it }, onItem = { gstItem = it }, save = ::save)
+                    BusinessPage.Catalogue -> CataloguePage(snapshot, ::save)
+                    BusinessPage.PieceRate -> PieceRatePage(snapshot, ::save)
+                    BusinessPage.WageSummary -> WageSummaryPage(snapshot, now, zone)
+                    BusinessPage.RawStock -> RawStockPage(snapshot, ::save)
+                    BusinessPage.MoneyDue -> MoneyDuePage(snapshot, now, zone, ::save)
+                    BusinessPage.ShopSettings -> ShopSettingsPage(snapshot, ::save)
                 }
             }
         }

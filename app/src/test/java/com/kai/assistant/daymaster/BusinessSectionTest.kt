@@ -2,6 +2,7 @@ package com.kai.assistant.daymaster
 
 import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksEngine
+import com.kai.assistant.books.DueParty
 import com.kai.assistant.books.BooksSnapshot
 import com.kai.assistant.books.BooksStore
 import com.kai.assistant.books.FurnitureOrder
@@ -14,6 +15,7 @@ import com.kai.assistant.ui.navigation.KaiDestination
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.ZoneId
@@ -42,7 +44,10 @@ class BusinessSectionTest {
                 BusinessPage.Complaints,
                 BusinessPage.Tasks,
                 BusinessPage.Contacts,
+                BusinessPage.Catalogue,
                 BusinessPage.Gst,
+                BusinessPage.MoneyDue,
+                BusinessPage.ShopSettings,
             ),
             BusinessSection.more(Workplace.Showroom),
         )
@@ -156,5 +161,47 @@ class BusinessSectionTest {
         assertEquals("Medium", saved.priority)
         assertEquals(sketch, saved.sketch)
         assertEquals("/data/order-photos/sofa.jpg", saved.photos.single())
+    }
+
+    @Test
+    fun catalogueSaveWritesTheBooksFile() {
+        val action = BusinessDesk.catalogue("Sofa", "Seating", "45000", "28000", "84 inch")
+        assertNotNull(action)
+        val file = File.createTempFile("kai-books", ".json")
+        file.deleteOnExit()
+        val store = BooksStore(file, BooksEngine())
+        store.apply(action!!, 1L)
+        val piece = booksSnapshotFromJson(file.readText()).catalogue.single()
+        assertEquals("Sofa", piece.name)
+        assertEquals("Seating", piece.category)
+        assertEquals(45_000, piece.price)
+        assertEquals(28_000, piece.cost)
+        assertEquals("84 inch", piece.size)
+        assertEquals(BusinessPage.Catalogue, BusinessSection.open(BusinessPlace(), BusinessPage.Catalogue).page)
+    }
+
+    @Test
+    fun moneyDueSaveWritesTheBooksFile() {
+        val zone = ZoneId.of("Asia/Kolkata")
+        val now = java.time.ZonedDateTime.of(2026, 11, 29, 17, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val action = BusinessDesk.moneyDue("Sharma Timber", DueParty.SUPPLIER, "12000", "2026-12-05", now, zone)
+        assertNotNull(action)
+        val file = File.createTempFile("kai-books", ".json")
+        file.deleteOnExit()
+        val store = BooksStore(file, BooksEngine(zone))
+        val saved = store.apply(action!!, now)
+        val due = booksSnapshotFromJson(file.readText()).dues.single()
+        assertEquals("Sharma Timber", due.party)
+        assertEquals(DueParty.SUPPLIER, due.who)
+        assertEquals(12_000, due.amount)
+        assertEquals(false, due.paid)
+        assertNotNull(due.dueEpochMs)
+        val paid = store.apply(BooksAction.MarkMoneyDuePaid(saved.snapshot.dues.single().id), now)
+        assertEquals(true, booksSnapshotFromJson(file.readText()).dues.single().paid)
+        assertTrue(paid.spoken.contains("did not send any money"))
+        assertEquals(
+            BusinessPage.MoneyDue,
+            BusinessSection.open(BusinessPlace(Workplace.Factory), BusinessPage.MoneyDue).page,
+        )
     }
 }

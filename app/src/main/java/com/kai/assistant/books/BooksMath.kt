@@ -361,6 +361,25 @@ private fun totalsBetween(
     return CashTotals(moneyIn, moneyOut)
 }
 
+data class PieceWeekTotal(val worker: String, val pieces: Int, val pay: Long)
+
+/** This week's piece-rate totals, highest pay first. Reads logs only. */
+fun pieceRateWeek(logs: List<PieceLog>, nowMs: Long, zone: ZoneId): List<PieceWeekTotal> {
+    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    val start = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val end = start.plusDays(7)
+    return logs.filter { inDates(it.atEpochMs, start, end, zone) }
+        .groupBy { it.worker }
+        .map { (worker, rows) ->
+            PieceWeekTotal(
+                worker = worker,
+                pieces = rows.sumOf { it.count },
+                pay = rows.sumOf { it.count.toLong() * it.rate },
+            )
+        }
+        .sortedByDescending { it.pay }
+}
+
 private fun inDates(epochMs: Long, start: LocalDate, end: LocalDate, zone: ZoneId): Boolean {
     val day = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
     return !day.isBefore(start) && day.isBefore(end)

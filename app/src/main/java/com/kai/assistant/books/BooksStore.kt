@@ -44,6 +44,9 @@ class BooksStore internal constructor(
         production = snapshot.production.takeLast(MAX_EACH),
         attendance = snapshot.attendance.takeLast(MAX_EACH),
         wages = snapshot.wages.takeLast(MAX_EACH),
+        catalogue = snapshot.catalogue.takeLast(MAX_EACH),
+        pieces = snapshot.pieces.takeLast(MAX_EACH),
+        dues = snapshot.dues.takeLast(MAX_EACH),
     )
 
     private fun save(snapshot: BooksSnapshot) {

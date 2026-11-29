@@ -2,6 +2,7 @@ package com.kai.assistant.daymaster
 
 import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksSnapshot
+import com.kai.assistant.books.DueParty
 import com.kai.assistant.books.MoneyDirection
 import com.kai.assistant.books.MoneyScope
 import com.kai.assistant.books.OrderStatus
@@ -11,6 +12,7 @@ import com.kai.assistant.books.TradeRole
 import com.kai.assistant.books.WageKind
 import com.kai.assistant.books.owedToOwner
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 /** Day Master's two workplaces. The choice is for this visit; the books file is unchanged. */
@@ -31,6 +33,12 @@ enum class BusinessPage(val title: String) {
     Staff("Staff"),
     Gst("GST bill"),
     NoteOrder("Note down order"),
+    Catalogue("Catalogue"),
+    PieceRate("Piece-rate floor"),
+    WageSummary("Wage summary"),
+    RawStock("Raw stock"),
+    MoneyDue("Money due"),
+    ShopSettings("Shop settings"),
 }
 
 enum class BusinessTab(val label: String) {
@@ -88,13 +96,21 @@ object BusinessSection {
             BusinessPage.Complaints,
             BusinessPage.Tasks,
             BusinessPage.Contacts,
+            BusinessPage.Catalogue,
             BusinessPage.Gst,
+            BusinessPage.MoneyDue,
+            BusinessPage.ShopSettings,
         )
         Workplace.Factory -> listOf(
             BusinessPage.Make,
             BusinessPage.Materials,
             BusinessPage.Staff,
             BusinessPage.Tasks,
+            BusinessPage.PieceRate,
+            BusinessPage.WageSummary,
+            BusinessPage.RawStock,
+            BusinessPage.MoneyDue,
+            BusinessPage.ShopSettings,
         )
     }
 
@@ -295,6 +311,32 @@ object BusinessDesk {
 
     fun advance(worker: String, amount: String): BooksAction? = wage(worker, amount, WageKind.ADVANCE)
 
+    fun catalogue(name: String, category: String, price: String, cost: String, size: String): BooksAction? {
+        val selling = rupees(price) ?: return null
+        if (name.isBlank() || selling <= 0) return null
+        val made = if (cost.isBlank()) 0L else rupees(cost) ?: return null
+        return BooksAction.Catalogue(name.trim(), category.trim(), selling, made, size.trim())
+    }
+
+    fun pieceWork(worker: String, item: String, count: String, rate: String): BooksAction? {
+        val pieces = count.trim().toIntOrNull() ?: return null
+        val each = rupees(rate) ?: return null
+        if (worker.isBlank() || item.isBlank() || pieces < 1 || each <= 0) return null
+        return BooksAction.PieceWork(worker.trim(), item.trim(), pieces, each)
+    }
+
+    fun moneyDue(party: String, who: DueParty, amount: String, due: String, nowMs: Long, zone: ZoneId): BooksAction? {
+        val rupees = rupees(amount) ?: return null
+        if (party.isBlank() || rupees <= 0) return null
+        val whenDue = dueDate(due, nowMs, zone) ?: return null
+        return BooksAction.MoneyOwed(party.trim(), who, rupees, whenDue)
+    }
+
+    fun shopSettings(name: String, phone: String, gstin: String, address: String): BooksAction? {
+        if (name.isBlank()) return null
+        return BooksAction.ShopProfile(name.trim(), phone.trim(), gstin.trim(), address.trim())
+    }
+
     fun gst(customer: String, item: String): BooksAction? {
         if (customer.isBlank() || item.isBlank()) return null
         return BooksAction.GstBill(customer.trim(), item.trim())
@@ -311,4 +353,20 @@ object BusinessDesk {
 
     private fun rupees(text: String): Long? =
         text.filter { it.isDigit() }.toLongOrNull()
+
+    private fun dueDate(text: String, nowMs: Long, zone: ZoneId): Long? {
+        val trimmed = text.trim()
+        val iso = Regex("""(\d{4})-(\d{1,2})-(\d{1,2})""").matchEntire(trimmed)
+        val date = if (iso != null) {
+            runCatching {
+                LocalDate.of(iso.groupValues[1].toInt(), iso.groupValues[2].toInt(), iso.groupValues[3].toInt())
+            }.getOrNull()
+        } else {
+            val day = trimmed.toIntOrNull() ?: return null
+            if (day !in 1..31) return null
+            val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+            today.withDayOfMonth(day.coerceAtMost(today.lengthOfMonth()))
+        } ?: return null
+        return date.atStartOfDay(zone).toInstant().toEpochMilli()
+    }
 }

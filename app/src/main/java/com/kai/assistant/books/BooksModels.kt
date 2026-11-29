@@ -195,6 +195,45 @@ data class WageEntry(
     val atEpochMs: Long,
 )
 
+/** A showroom piece. No 3D file and no room view. */
+data class CataloguePiece(
+    val id: String,
+    val name: String,
+    val category: String,
+    val price: Long,
+    val cost: Long,
+    val size: String,
+)
+
+/** One piece-rate log. Marking a week paid is not done here and no money is sent. */
+data class PieceLog(
+    val id: String,
+    val worker: String,
+    val item: String,
+    val count: Int,
+    val rate: Long,
+    val atEpochMs: Long,
+)
+
+enum class DueParty(val label: String) { SUPPLIER("Supplier"), EMPLOYEE("Employee") }
+
+/** Money the shop still has to pay. Not an order advance and not a salary payment. */
+data class MoneyDue(
+    val id: String,
+    val party: String,
+    val who: DueParty,
+    val amount: Long,
+    val dueEpochMs: Long?,
+    val paid: Boolean,
+)
+
+data class ShopSettings(
+    val shopName: String = "",
+    val phone: String = "",
+    val gstin: String = "",
+    val address: String = "",
+)
+
 /** A supplier's total, the advance already in the books, and what is still unpaid. */
 data class SupplierBillRecord(
     val id: String,
@@ -224,6 +263,10 @@ data class BooksSnapshot(
     val production: List<ProductionJob> = emptyList(),
     val attendance: List<AttendanceMark> = emptyList(),
     val wages: List<WageEntry> = emptyList(),
+    val catalogue: List<CataloguePiece> = emptyList(),
+    val pieces: List<PieceLog> = emptyList(),
+    val dues: List<MoneyDue> = emptyList(),
+    val shop: ShopSettings = ShopSettings(),
 )
 
 enum class SummaryFocus { ALL, OWED_TO_ME, I_OWE, SALES, CASH_TODAY, CASH_WEEK, CASH_MONTH }
@@ -389,5 +432,36 @@ sealed class BooksAction {
     data class SupplierBill(
         val supplier: String,
         val billAmount: Long,
+    ) : BooksAction()
+
+    data class Catalogue(
+        val name: String,
+        val category: String,
+        val price: Long,
+        val cost: Long,
+        val size: String,
+    ) : BooksAction()
+
+    data class PieceWork(
+        val worker: String,
+        val item: String,
+        val count: Int,
+        val rate: Long,
+    ) : BooksAction()
+
+    data class MoneyOwed(
+        val party: String,
+        val who: DueParty,
+        val amount: Long,
+        val dueEpochMs: Long?,
+    ) : BooksAction()
+
+    data class MarkMoneyDuePaid(val id: String) : BooksAction()
+
+    data class ShopProfile(
+        val shopName: String,
+        val phone: String,
+        val gstin: String,
+        val address: String,
     ) : BooksAction()
 }

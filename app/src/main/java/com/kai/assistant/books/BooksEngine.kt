@@ -46,6 +46,11 @@ class BooksEngine(
         is BooksAction.Quote -> recordQuote(snapshot, action, nowMs)
         is BooksAction.AcceptQuote -> acceptQuote(snapshot, action, nowMs)
         is BooksAction.GstBill -> speakGstBill(snapshot, action)
+        is BooksAction.Catalogue -> recordCatalogue(snapshot, action)
+        is BooksAction.PieceWork -> recordPiece(snapshot, action, nowMs)
+        is BooksAction.MoneyOwed -> recordMoneyDue(snapshot, action)
+        is BooksAction.MarkMoneyDuePaid -> markMoneyDuePaid(snapshot, action)
+        is BooksAction.ShopProfile -> recordShop(snapshot, action)
     }
 
     private fun recordMoney(snapshot: BooksSnapshot, action: BooksAction.Money, nowMs: Long): BooksOutcome {
@@ -551,10 +556,99 @@ class BooksEngine(
         }
         val (taxable, cgst, sgst) = gstInclusiveSplit(order.amount)
         val hsn = furnitureHsn(order.item)
+        val gstin = snapshot.shop.gstin.trim()
+        val gstinLine = if (gstin.isBlank()) "" else " GSTIN $gstin."
         val spoken = "${order.customer}'s ${order.item} is ${formatRupees(order.amount)}, inclusive of 18% GST. " +
-            "Taxable ${formatRupees(taxable)}, CGST ${formatRupees(cgst)}, SGST ${formatRupees(sgst)}, HSN $hsn. " +
+            "Taxable ${formatRupees(taxable)}, CGST ${formatRupees(cgst)}, SGST ${formatRupees(sgst)}, HSN $hsn.$gstinLine " +
             "I did not file a return."
         return BooksOutcome(snapshot, spoken)
+    }
+
+    private fun recordCatalogue(snapshot: BooksSnapshot, action: BooksAction.Catalogue): BooksOutcome {
+        val name = titleParty(action.name).ifBlank {
+            return BooksOutcome(snapshot, "I need the piece name. Nothing was saved.")
+        }
+        if (action.price <= 0) return BooksOutcome(snapshot, "I need the price. Nothing was saved.")
+        if (action.cost < 0) return BooksOutcome(snapshot, "Cost can't be negative. Nothing was saved.")
+        val existing = snapshot.catalogue.firstOrNull { namesMatch(it.name, name) }
+        val piece = CataloguePiece(
+            id = existing?.id ?: ids(),
+            name = name,
+            category = titleParty(action.category),
+            price = action.price,
+            cost = action.cost,
+            size = action.size.trim(),
+        )
+        val rows = if (existing == null) {
+            snapshot.catalogue + piece
+        } else {
+            snapshot.catalogue.map { if (it.id == piece.id) piece else it }
+        }
+        return BooksOutcome(
+            snapshot.copy(catalogue = rows),
+            "Saved on this phone. $name, ${piece.category.ifBlank { "uncategorised" }}, " +
+                "${formatRupees(piece.price)}, cost ${formatRupees(piece.cost)}" +
+                (if (piece.size.isBlank()) "." else ", ${piece.size}."),
+        )
+    }
+
+    private fun recordPiece(snapshot: BooksSnapshot, action: BooksAction.PieceWork, nowMs: Long): BooksOutcome {
+        val worker = titleParty(action.worker).ifBlank {
+            return BooksOutcome(snapshot, "I need the worker. Nothing was saved.")
+        }
+        val item = titleParty(action.item).ifBlank {
+            return BooksOutcome(snapshot, "I need the item. Nothing was saved.")
+        }
+        if (action.count < 1 || action.rate <= 0) {
+            return BooksOutcome(snapshot, "I need a count and a rate. Nothing was saved.")
+        }
+        val row = PieceLog(ids(), worker, item, action.count, action.rate, nowMs)
+        val pay = action.count.toLong() * action.rate
+        return BooksOutcome(
+            snapshot.copy(pieces = snapshot.pieces + row),
+            "Saved on this phone. $worker, $item, ${action.count} at ${formatRupees(action.rate)}, " +
+                "total ${formatRupees(pay)}. I did not send any money.",
+        )
+    }
+
+    private fun recordMoneyDue(snapshot: BooksSnapshot, action: BooksAction.MoneyOwed): BooksOutcome {
+        val party = titleParty(action.party).ifBlank {
+            return BooksOutcome(snapshot, "I need who is owed. Nothing was saved.")
+        }
+        if (action.amount <= 0) return BooksOutcome(snapshot, "I need the amount. Nothing was saved.")
+        val row = MoneyDue(ids(), party, action.who, action.amount, action.dueEpochMs, paid = false)
+        val whenDue = action.dueEpochMs?.let { " due ${formatDueDate(it, zone)}" }.orEmpty()
+        return BooksOutcome(
+            snapshot.copy(dues = snapshot.dues + row),
+            "Saved on this phone. ${action.who.label} $party, ${formatRupees(action.amount)}$whenDue. " +
+                "I did not send any money.",
+        )
+    }
+
+    private fun markMoneyDuePaid(snapshot: BooksSnapshot, action: BooksAction.MarkMoneyDuePaid): BooksOutcome {
+        val row = snapshot.dues.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I could not find that amount. Nothing was saved.")
+        if (row.paid) return BooksOutcome(snapshot, "${row.party} is already marked paid.")
+        val dues = snapshot.dues.map { if (it.id == row.id) it.copy(paid = true) else it }
+        return BooksOutcome(
+            snapshot.copy(dues = dues),
+            "Saved on this phone. ${row.party} is marked paid. I did not send any money.",
+        )
+    }
+
+    private fun recordShop(snapshot: BooksSnapshot, action: BooksAction.ShopProfile): BooksOutcome {
+        val name = action.shopName.trim()
+        if (name.isBlank()) return BooksOutcome(snapshot, "I need the shop name. Nothing was saved.")
+        val shop = ShopSettings(
+            shopName = name,
+            phone = action.phone.trim(),
+            gstin = action.gstin.trim().uppercase(),
+            address = action.address.trim(),
+        )
+        return BooksOutcome(
+            snapshot.copy(shop = shop),
+            "Saved on this phone. ${shop.shopName}. I did not file a return.",
+        )
     }
 
     private fun recordWalkIns(snapshot: BooksSnapshot, action: BooksAction.WalkIns, nowMs: Long): BooksOutcome {
