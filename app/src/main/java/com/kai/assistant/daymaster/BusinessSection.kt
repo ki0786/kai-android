@@ -2,6 +2,7 @@ package com.kai.assistant.daymaster
 
 import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksSnapshot
+import com.kai.assistant.books.ComplaintPriority
 import com.kai.assistant.books.DueParty
 import com.kai.assistant.books.MoneyDirection
 import com.kai.assistant.books.MoneyScope
@@ -14,8 +15,10 @@ import com.kai.assistant.books.Tender
 import com.kai.assistant.books.TradeContact
 import com.kai.assistant.books.TradeRole
 import com.kai.assistant.books.WageKind
+import com.kai.assistant.books.gstBillText
 import com.kai.assistant.books.namesMatch
 import com.kai.assistant.books.owedToOwner
+import com.kai.assistant.books.wageWeekShareText
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -180,7 +183,7 @@ object BusinessSection {
             it.status == OrderStatus.ORDERED || it.status == OrderStatus.IN_PRODUCTION
         }
         val tasks = snapshot.tasks.count {
-            Instant.ofEpochMilli(it.atEpochMs).atZone(zone).toLocalDate() == today
+            !it.done && Instant.ofEpochMilli(it.atEpochMs).atZone(zone).toLocalDate() == today
         }
         return BusinessHome(
             walkInsToday = walkIns,
@@ -245,8 +248,29 @@ object BusinessDesk {
     fun walkIns(groups: Int): BooksAction? =
         if (groups == 0) null else BooksAction.WalkIns(groups)
 
-    fun order(customer: String, item: String, amount: String, advance: String): BooksAction? =
-        noteOrder(customer, "", item, "", "1", "pcs", "Medium", amount, advance, "", emptyList())
+    fun order(
+        customer: String,
+        item: String,
+        amount: String,
+        advance: String,
+        phone: String = "",
+        notes: String = "",
+        deliverEpochMs: Long? = null,
+    ): BooksAction? =
+        noteOrder(
+            customer = customer,
+            phone = phone,
+            item = item,
+            notes = notes,
+            qty = "1",
+            unit = "pcs",
+            priority = "Medium",
+            amount = amount,
+            advance = advance,
+            sketch = "",
+            photos = emptyList(),
+            deliverEpochMs = deliverEpochMs,
+        )
 
     /** The Day Master “Note down order” form. The sketch stays in the books file on this phone. */
     fun noteOrder(
@@ -261,6 +285,7 @@ object BusinessDesk {
         advance: String,
         sketch: String,
         photos: List<String>,
+        deliverEpochMs: Long? = null,
     ): BooksAction? {
         val price = rupees(amount) ?: return null
         if (item.isBlank() || price <= 0) return null
@@ -275,6 +300,7 @@ object BusinessDesk {
             item = item.trim(),
             amount = price,
             advance = paid,
+            deliverEpochMs = deliverEpochMs,
             qty = count,
             unit = unit.trim().ifBlank { "pcs" },
             priority = rank,
@@ -285,9 +311,78 @@ object BusinessDesk {
         )
     }
 
-    fun bookForFactory(customer: String, item: String, amount: String, advance: String): List<BooksAction> {
-        val saved = order(customer, item, amount, advance) ?: return emptyList()
+    fun bookForFactory(
+        customer: String,
+        item: String,
+        amount: String,
+        advance: String,
+        phone: String = "",
+        notes: String = "",
+        deliverEpochMs: Long? = null,
+    ): List<BooksAction> {
+        val saved = order(customer, item, amount, advance, phone, notes, deliverEpochMs) ?: return emptyList()
         return listOf(saved, BooksAction.Production(item.trim(), ShopStage.DESIGN))
+    }
+
+    fun updateOrder(
+        id: String,
+        customer: String,
+        item: String,
+        amount: String,
+        advance: String,
+        phone: String = "",
+        notes: String = "",
+        deliverEpochMs: Long? = null,
+        priority: String = "Medium",
+    ): BooksAction? {
+        val price = rupees(amount) ?: return null
+        if (id.isBlank() || item.isBlank() || price <= 0) return null
+        val paid = if (advance.isBlank()) 0L else rupees(advance) ?: return null
+        if (paid > price) return null
+        return BooksAction.UpdateOrder(
+            id = id,
+            customer = customer.trim(),
+            item = item.trim(),
+            amount = price,
+            advance = paid,
+            phone = phone.trim(),
+            notes = notes.trim(),
+            deliverEpochMs = deliverEpochMs,
+            priority = priority.trim().ifBlank { "Medium" },
+        )
+    }
+
+    fun parseDelivery(text: String, nowMs: Long, zone: ZoneId): Long? = dueDate(text, nowMs, zone)
+
+    fun phoneDigits(phone: String): String = phone.filter { it.isDigit() }
+
+    fun whatsAppLeadNote(customer: String, item: String, notes: String): String {
+        val liked = item.trim().ifBlank { "your visit" }
+        val extra = notes.trim()
+        return buildString {
+            append("Hi ${customer.trim().ifBlank { "there" }}, thanks for looking at $liked.")
+            if (extra.isNotEmpty()) append(" $extra")
+        }
+    }
+
+    fun wageShare(snapshot: BooksSnapshot, nowMs: Long, zone: ZoneId): String =
+        wageWeekShareText(snapshot, nowMs, zone)
+
+    fun gstText(snapshot: BooksSnapshot, customer: String, item: String): String? =
+        gstBillText(snapshot, customer, item)
+
+    fun adjustStock(snapshot: BooksSnapshot, item: String, delta: Double): BooksAction? {
+        val stock = snapshot.materials.firstOrNull { namesMatch(it.item, item) } ?: return null
+        val next = (stock.qty + delta).coerceAtLeast(0.0)
+        return BooksAction.Material(stock.item, next, stock.unit, stock.supplier, stock.reorderLevel)
+    }
+
+    fun orderFilter(status: OrderStatus?): (com.kai.assistant.books.FurnitureOrder) -> Boolean = { order ->
+        when (status) {
+            null -> order.status != OrderStatus.CANCELLED
+            OrderStatus.ORDERED -> order.status == OrderStatus.ORDERED || order.status == OrderStatus.QUOTE
+            else -> order.status == status
+        }
     }
 
     fun payment(customer: String, amount: String): BooksAction? {
@@ -302,10 +397,16 @@ object BusinessDesk {
         )
     }
 
-    fun counterSale(item: String, amount: String, tender: Tender): BooksAction? {
+    fun counterSale(
+        item: String,
+        amount: String,
+        tender: Tender,
+        customer: String = "",
+        paid: Boolean = tender != Tender.CREDIT,
+    ): BooksAction? {
         val rupees = rupees(amount) ?: return null
         if (item.isBlank() || rupees <= 0) return null
-        return BooksAction.CounterSale(item.trim(), rupees, tender)
+        return BooksAction.CounterSale(item.trim(), rupees, tender, paid, customer.trim())
     }
 
     fun quote(customer: String, item: String, amount: String): BooksAction? {
@@ -319,9 +420,15 @@ object BusinessDesk {
         return BooksAction.AcceptQuote(customer.trim(), item.trim())
     }
 
-    fun complaint(customer: String, issue: String): BooksAction? {
+    fun complaint(
+        customer: String,
+        issue: String,
+        phone: String = "",
+        address: String = "",
+        priority: ComplaintPriority = ComplaintPriority.MEDIUM,
+    ): BooksAction? {
         if (customer.isBlank() || issue.isBlank()) return null
-        return BooksAction.Complaint(customer.trim(), issue.trim())
+        return BooksAction.Complaint(customer.trim(), issue.trim(), phone.trim(), address.trim(), priority)
     }
 
     fun task(title: String, kind: String, hour: Int, nowMs: Long, zone: ZoneId): BooksAction? {
@@ -433,9 +540,9 @@ object BusinessDesk {
         return BooksAction.PurchaseOrder(supplier = "", requestedBy = "Shop", lines = lines.trim())
     }
 
-    fun production(item: String, stage: ShopStage): BooksAction? {
+    fun production(item: String, stage: ShopStage, notes: String = ""): BooksAction? {
         if (item.isBlank()) return null
-        return BooksAction.Production(item.trim(), stage)
+        return BooksAction.Production(item.trim(), stage, notes.trim())
     }
 
     fun attendance(worker: String, present: Boolean): BooksAction? {

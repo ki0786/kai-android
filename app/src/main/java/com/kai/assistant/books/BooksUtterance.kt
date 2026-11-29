@@ -724,7 +724,8 @@ object BooksUtterance {
 
     private fun tenderOf(raw: String): Tender = when {
         raw.contains("upi") || raw.contains("gpay") || raw.contains("phone") || raw.contains("paytm") -> Tender.UPI
-        raw.contains("card") || raw.contains("debit") || raw.contains("credit") -> Tender.CARD
+        raw.contains("credit") && !raw.contains("card") -> Tender.CREDIT
+        raw.contains("card") || raw.contains("debit") -> Tender.CARD
         else -> Tender.CASH
     }
 

@@ -57,7 +57,11 @@ private val penColours = listOf("#F4F7FF", "#E4B15A", "#F07167", "#7EB6FF", "#7D
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NoteOrderPage(save: (BooksAction?) -> Unit) {
+fun NoteOrderPage(
+    save: (BooksAction?) -> Unit,
+    now: Long = System.currentTimeMillis(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+) {
     val context = LocalContext.current
     var customer by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -68,6 +72,7 @@ fun NoteOrderPage(save: (BooksAction?) -> Unit) {
     var priority by remember { mutableStateOf("Medium") }
     var price by remember { mutableStateOf("") }
     var advance by remember { mutableStateOf("") }
+    var deliver by remember { mutableStateOf("") }
     val strokes = remember { mutableStateListOf<DrawnStroke>() }
     var active by remember { mutableStateOf<DrawnStroke?>(null) }
     var pen by remember { mutableStateOf(penColours.first()) }
@@ -199,6 +204,7 @@ fun NoteOrderPage(save: (BooksAction?) -> Unit) {
     DayMasterCard {
         DayMasterField(price, { price = it }, "Total price")
         DayMasterField(advance, { advance = it }, "Advance")
+        DayMasterField(deliver, { deliver = it }, "Delivery date")
         Button(
             onClick = {
                 val sketch = OrderSketch.encode(strokes.map { stroke ->
@@ -219,6 +225,7 @@ fun NoteOrderPage(save: (BooksAction?) -> Unit) {
                         advance = advance,
                         sketch = sketch,
                         photos = photos.toList(),
+                        deliverEpochMs = BusinessDesk.parseDelivery(deliver, now, zone),
                     ),
                 )
             },

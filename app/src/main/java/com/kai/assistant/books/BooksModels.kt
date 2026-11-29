@@ -119,22 +119,35 @@ enum class Tender(val label: String) {
     CASH("cash"),
     UPI("UPI"),
     CARD("card"),
+    CREDIT("credit"),
 }
 
-/** A counter sale, separate from a showroom order. The amount is taken as paid. */
+/** A counter sale, separate from a showroom order. Credit sales stay unpaid until marked paid. */
 data class CounterSale(
     val id: String,
     val item: String,
     val amount: Long,
     val tender: Tender,
     val atEpochMs: Long,
+    val paid: Boolean = true,
+    val customer: String = "",
 )
+
+enum class ComplaintPriority(val label: String) {
+    LOW("Low"),
+    MEDIUM("Medium"),
+    HIGH("High"),
+}
 
 data class ComplaintRecord(
     val id: String,
     val customer: String,
     val issue: String,
     val atEpochMs: Long,
+    val phone: String = "",
+    val address: String = "",
+    val priority: ComplaintPriority = ComplaintPriority.MEDIUM,
+    val resolved: Boolean = false,
 )
 
 data class ShopTask(
@@ -142,6 +155,7 @@ data class ShopTask(
     val title: String,
     val atEpochMs: Long,
     val kind: String,
+    val done: Boolean = false,
 )
 
 enum class TradeRole(val label: String) {
@@ -210,6 +224,7 @@ data class ProductionJob(
     val item: String,
     val stage: ShopStage,
     val atEpochMs: Long,
+    val notes: String = "",
 )
 
 data class AttendanceMark(
@@ -352,18 +367,44 @@ sealed class BooksAction {
         val item: String,
         val amount: Long,
         val tender: Tender,
+        val paid: Boolean = tender != Tender.CREDIT,
+        val customer: String = "",
     ) : BooksAction()
+
+    data class MarkCounterSalePaid(val id: String) : BooksAction()
+
+    data class DeleteCounterSale(val id: String) : BooksAction()
 
     data class Complaint(
         val customer: String,
         val issue: String,
+        val phone: String = "",
+        val address: String = "",
+        val priority: ComplaintPriority = ComplaintPriority.MEDIUM,
     ) : BooksAction()
+
+    data class UpdateComplaint(
+        val id: String,
+        val customer: String,
+        val issue: String,
+        val phone: String = "",
+        val address: String = "",
+        val priority: ComplaintPriority = ComplaintPriority.MEDIUM,
+    ) : BooksAction()
+
+    data class ResolveComplaint(val id: String) : BooksAction()
+
+    data class DeleteComplaint(val id: String) : BooksAction()
 
     data class ShopTask(
         val title: String,
         val atEpochMs: Long,
         val kind: String,
     ) : BooksAction()
+
+    data class CompleteTask(val id: String) : BooksAction()
+
+    data class DeleteTask(val id: String) : BooksAction()
 
     data class TradeContact(
         val role: TradeRole,
@@ -393,6 +434,7 @@ sealed class BooksAction {
     data class Production(
         val item: String,
         val stage: ShopStage,
+        val notes: String = "",
     ) : BooksAction()
 
     data class Attendance(
@@ -473,6 +515,22 @@ sealed class BooksAction {
     data class SettleReceivable(val id: String) : BooksAction()
 
     data class SetOrderStatus(val id: String, val status: OrderStatus) : BooksAction()
+
+    data class UpdateOrder(
+        val id: String,
+        val customer: String,
+        val item: String,
+        val amount: Long,
+        val advance: Long,
+        val phone: String = "",
+        val notes: String = "",
+        val deliverEpochMs: Long? = null,
+        val priority: String = "Medium",
+    ) : BooksAction()
+
+    data class DeleteOrder(val id: String) : BooksAction()
+
+    data class SetOrderDelivery(val id: String, val deliverEpochMs: Long?) : BooksAction()
 
     data class Summary(val focus: SummaryFocus) : BooksAction()
 

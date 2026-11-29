@@ -70,6 +70,38 @@ fun formatRupees(amount: Long): String {
 }
 
 /**
+ * Printable / shareable GST bill text for a saved order. Null when no matching order exists.
+ * Does not file a return and does not save a new row.
+ */
+fun gstBillText(snapshot: BooksSnapshot, customer: String, item: String): String? {
+    val who = titleParty(customer)
+    val piece = titleParty(item)
+    if (who.isBlank() || piece.isBlank()) return null
+    val order = snapshot.orders.lastOrNull {
+        it.status != OrderStatus.QUOTE &&
+            it.status != OrderStatus.CANCELLED &&
+            namesMatch(it.customer, who) &&
+            namesMatch(it.item, piece)
+    } ?: return null
+    val (taxable, cgst, sgst) = gstInclusiveSplit(order.amount)
+    val hsn = furnitureHsn(order.item)
+    val gstin = snapshot.shop.gstin.trim()
+    val gstinLine = if (gstin.isBlank()) "" else " GSTIN $gstin."
+    return "${order.customer}'s ${order.item} is ${formatRupees(order.amount)}, inclusive of 18% GST. " +
+        "Taxable ${formatRupees(taxable)}, CGST ${formatRupees(cgst)}, SGST ${formatRupees(sgst)}, HSN $hsn.$gstinLine " +
+        "I did not file a return."
+}
+
+/** Share text for this week's piece-rate earnings. Nothing is saved and no money is sent. */
+fun wageWeekShareText(snapshot: BooksSnapshot, nowMs: Long, zone: ZoneId): String {
+    val week = pieceRateWeek(snapshot.pieces, nowMs, zone)
+    if (week.isEmpty()) return "No piece-rate earnings this week."
+    val lines = week.joinToString("\n") { "${it.worker}: ${it.pieces} pieces, ${formatRupees(it.pay)}" }
+    val top = week.first()
+    return "This week's piece-rate earnings\n$lines\nTop: ${top.worker}. No money was sent."
+}
+
+/**
  * 18% GST already inside [amount]. Taxable + CGST + SGST equals [amount].
  * CGST and SGST are each 9%, and they differ by at most one rupee so the total still matches.
  */
@@ -212,7 +244,8 @@ fun owedToOwner(snapshot: BooksSnapshot): Long {
         .filter { it.status != OrderStatus.CANCELLED && it.status != OrderStatus.PAID && it.status != OrderStatus.QUOTE }
         .sumOf { orderBalance(it.amount, it.advance) }
     val fromPeople = snapshot.receivables.filter { !it.settled }.sumOf { it.amount }
-    return fromOrders + fromPeople
+    val fromSales = snapshot.sales.filter { !it.paid }.sumOf { it.amount }
+    return fromOrders + fromPeople + fromSales
 }
 
 fun ownerOwes(snapshot: BooksSnapshot): Long {

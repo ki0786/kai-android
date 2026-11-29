@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksSnapshot
 import com.kai.assistant.books.DueParty
@@ -22,6 +23,7 @@ import com.kai.assistant.books.formatQty
 import com.kai.assistant.books.formatRupees
 import com.kai.assistant.books.pieceRateWeek
 import com.kai.assistant.daymaster.BusinessDesk
+import com.kai.assistant.daymaster.DayMasterLinks
 import java.time.ZoneId
 
 @Composable
@@ -77,7 +79,9 @@ fun PieceRatePage(snapshot: BooksSnapshot, save: (BooksAction?) -> Unit) {
 
 @Composable
 fun WageSummaryPage(snapshot: BooksSnapshot, now: Long, zone: ZoneId) {
+    val context = LocalContext.current
     val week = pieceRateWeek(snapshot.pieces, now, zone)
+    val share = BusinessDesk.wageShare(snapshot, now, zone)
     DayMasterCard {
         Text("This week", color = DayMasterColors.Muted)
         if (week.isEmpty()) {
@@ -87,6 +91,9 @@ fun WageSummaryPage(snapshot: BooksSnapshot, now: Long, zone: ZoneId) {
                 Text("${row.worker} · ${row.pieces} pieces · ${formatRupees(row.pay)}", color = DayMasterColors.Ink)
             }
             Text("Top: ${week.first().worker}", color = DayMasterColors.Gold)
+            TextButton(onClick = { DayMasterLinks.shareText(context, "Wage summary", share) }) {
+                Text("WhatsApp summary", color = DayMasterColors.Accent)
+            }
         }
         Text("This only reads the logs. Nothing is saved and no money is sent.", color = DayMasterColors.Muted)
     }
@@ -109,7 +116,17 @@ fun RawStockPage(snapshot: BooksSnapshot, save: (BooksAction?) -> Unit) {
         Text("No raw stock yet.", color = DayMasterColors.Muted)
     }
     snapshot.materials.forEach { row ->
-        Text("${row.item} · ${formatQty(row.qty)} · min ${formatQty(row.reorderLevel)}", color = DayMasterColors.Ink)
+        DayMasterCard {
+            Text("${row.item} · ${formatQty(row.qty)} · min ${formatQty(row.reorderLevel)}", color = DayMasterColors.Ink)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { save(BusinessDesk.adjustStock(snapshot, row.item, -1.0)) }) {
+                    Text("-1", color = DayMasterColors.Accent)
+                }
+                TextButton(onClick = { save(BusinessDesk.adjustStock(snapshot, row.item, 1.0)) }) {
+                    Text("+1", color = DayMasterColors.Accent)
+                }
+            }
+        }
     }
 }
 

@@ -261,12 +261,23 @@ private fun CounterSale.toJson(): JSONObject = JSONObject()
     .put("amount", amount)
     .put("tender", tender.name)
     .put("at", atEpochMs)
+    .put("paid", paid)
+    .put("customer", customer)
 
 private fun saleFromJson(json: JSONObject): CounterSale? {
     val id = json.optString("id")
     if (id.isBlank()) return null
     val tender = enumOrNull<Tender>(json.optString("tender")) ?: return null
-    return CounterSale(id, json.optString("item"), json.optLong("amount"), tender, json.optLong("at"))
+    val paid = if (json.has("paid")) json.optBoolean("paid") else tender != Tender.CREDIT
+    return CounterSale(
+        id = id,
+        item = json.optString("item"),
+        amount = json.optLong("amount"),
+        tender = tender,
+        atEpochMs = json.optLong("at"),
+        paid = paid,
+        customer = json.optString("customer"),
+    )
 }
 
 private fun ComplaintRecord.toJson(): JSONObject = JSONObject()
@@ -274,11 +285,25 @@ private fun ComplaintRecord.toJson(): JSONObject = JSONObject()
     .put("customer", customer)
     .put("issue", issue)
     .put("at", atEpochMs)
+    .put("phone", phone)
+    .put("address", address)
+    .put("priority", priority.name)
+    .put("resolved", resolved)
 
 private fun complaintFromJson(json: JSONObject): ComplaintRecord? {
     val id = json.optString("id")
     if (id.isBlank()) return null
-    return ComplaintRecord(id, json.optString("customer"), json.optString("issue"), json.optLong("at"))
+    val priority = enumOrNull<ComplaintPriority>(json.optString("priority")) ?: ComplaintPriority.MEDIUM
+    return ComplaintRecord(
+        id = id,
+        customer = json.optString("customer"),
+        issue = json.optString("issue"),
+        atEpochMs = json.optLong("at"),
+        phone = json.optString("phone"),
+        address = json.optString("address"),
+        priority = priority,
+        resolved = json.optBoolean("resolved"),
+    )
 }
 
 private fun ShopTask.toJson(): JSONObject = JSONObject()
@@ -286,11 +311,18 @@ private fun ShopTask.toJson(): JSONObject = JSONObject()
     .put("title", title)
     .put("at", atEpochMs)
     .put("kind", kind)
+    .put("done", done)
 
 private fun taskFromJson(json: JSONObject): ShopTask? {
     val id = json.optString("id")
     if (id.isBlank()) return null
-    return ShopTask(id, json.optString("title"), json.optLong("at"), json.optString("kind").ifBlank { "work" })
+    return ShopTask(
+        id = id,
+        title = json.optString("title"),
+        atEpochMs = json.optLong("at"),
+        kind = json.optString("kind").ifBlank { "work" },
+        done = json.optBoolean("done"),
+    )
 }
 
 private fun TradeContact.toJson(): JSONObject = JSONObject()
@@ -353,12 +385,13 @@ private fun ProductionJob.toJson(): JSONObject = JSONObject()
     .put("item", item)
     .put("stage", stage.name)
     .put("at", atEpochMs)
+    .put("notes", notes)
 
 private fun productionFromJson(json: JSONObject): ProductionJob? {
     val id = json.optString("id")
     if (id.isBlank()) return null
     val stage = enumOrNull<ShopStage>(json.optString("stage")) ?: return null
-    return ProductionJob(id, json.optString("item"), stage, json.optLong("at"))
+    return ProductionJob(id, json.optString("item"), stage, json.optLong("at"), json.optString("notes"))
 }
 
 private fun AttendanceMark.toJson(): JSONObject = JSONObject()

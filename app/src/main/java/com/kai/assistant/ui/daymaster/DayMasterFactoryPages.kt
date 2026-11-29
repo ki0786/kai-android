@@ -117,6 +117,7 @@ fun WorkersPayrollPage(
         roleFilter == "All" || worker.role.label == roleFilter
     }
     shown.forEach { worker ->
+        var wageAmount by remember(worker.id) { mutableStateOf("") }
         DayMasterCard {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -136,6 +137,25 @@ fun WorkersPayrollPage(
                     Text(BusinessDesk.makes(snapshot, worker.name, worker.role), color = DayMasterColors.Muted)
                 }
                 Text(BusinessDesk.attendanceWord(snapshot, worker.name, now, zone), color = DayMasterColors.Gold)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { save(BusinessDesk.attendance(worker.name, present = true)) }) {
+                    Text("Present")
+                }
+                TextButton(onClick = { save(BusinessDesk.attendance(worker.name, present = false)) }) {
+                    Text("Absent")
+                }
+            }
+            DayMasterField(wageAmount, { wageAmount = it }, "Salary or advance")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = {
+                    save(BusinessDesk.salary(worker.name, wageAmount))
+                    wageAmount = ""
+                }) { Text("Salary") }
+                TextButton(onClick = {
+                    save(BusinessDesk.advance(worker.name, wageAmount))
+                    wageAmount = ""
+                }) { Text("Advance") }
             }
         }
     }
