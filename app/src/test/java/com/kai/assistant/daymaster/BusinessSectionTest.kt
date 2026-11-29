@@ -1,9 +1,11 @@
 package com.kai.assistant.daymaster
 
+import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksEngine
 import com.kai.assistant.books.BooksSnapshot
 import com.kai.assistant.books.BooksStore
 import com.kai.assistant.books.FurnitureOrder
+import com.kai.assistant.books.OrderSketch
 import com.kai.assistant.books.OrderStatus
 import com.kai.assistant.books.ShopTask
 import com.kai.assistant.books.WalkInDay
@@ -29,8 +31,13 @@ class BusinessSectionTest {
             listOf(BusinessTab.Home, BusinessTab.Make, BusinessTab.Materials, BusinessTab.Staff, BusinessTab.More),
             BusinessSection.tabs(Workplace.Factory),
         )
+        assertEquals("POS", BusinessTab.Counter.label)
+        assertEquals("Note down order", BusinessPage.NoteOrder.title)
         assertEquals(
             listOf(
+                BusinessPage.Floor,
+                BusinessPage.Counter,
+                BusinessPage.NoteOrder,
                 BusinessPage.Quotes,
                 BusinessPage.Complaints,
                 BusinessPage.Tasks,
@@ -40,11 +47,11 @@ class BusinessSectionTest {
             BusinessSection.more(Workplace.Showroom),
         )
         assertEquals(
-            listOf(BusinessPage.Floor, BusinessPage.Orders, BusinessPage.Counter, BusinessPage.Quotes),
+            listOf(BusinessPage.Floor, BusinessPage.NoteOrder, BusinessPage.Counter),
             BusinessSection.shortcuts(Workplace.Showroom),
         )
         assertEquals(
-            listOf(BusinessPage.Make, BusinessPage.Materials, BusinessPage.Staff),
+            listOf(BusinessPage.NoteOrder, BusinessPage.Make, BusinessPage.Materials, BusinessPage.Staff),
             BusinessSection.shortcuts(Workplace.Factory),
         )
 
@@ -58,6 +65,10 @@ class BusinessSectionTest {
         assertEquals(Workplace.Factory, factory.workplace)
         assertEquals(BusinessPage.Home, factory.page)
 
+        val noted = BusinessSection.open(home, BusinessPage.NoteOrder)
+        assertEquals(BusinessPage.NoteOrder, noted.page)
+        assertEquals(BusinessTab.Orders, BusinessSection.tabFor(Workplace.Showroom, noted.page))
+        assertEquals(BusinessTab.Home, BusinessSection.tabFor(Workplace.Factory, BusinessPage.NoteOrder))
         val gst = BusinessSection.open(home, BusinessPage.Gst)
         assertEquals(BusinessPage.Gst, gst.page)
         assertEquals(BusinessTab.More, BusinessSection.tabFor(Workplace.Showroom, gst.page))
@@ -105,5 +116,45 @@ class BusinessSectionTest {
         assertEquals(3, loaded.walkIns.single().count)
         store.apply(BusinessDesk.walkIns(-1)!!, now)
         assertEquals(2, booksSnapshotFromJson(file.readText()).walkIns.single().count)
+    }
+
+    @Test
+    fun noteDownOrderSavesPriceAdvanceQtyAndSketch() {
+        val sketch = OrderSketch.encode(listOf("#F4F7FF" to "10,20 30,40", "eraser" to "8,8 12,14"))
+        assertEquals(2, OrderSketch.decode(sketch).size)
+        val action = BusinessDesk.noteOrder(
+            customer = "Rahul",
+            phone = "9845012345",
+            item = "Sofa",
+            notes = "Left arm loose",
+            qty = "2",
+            unit = "pcs",
+            priority = "Medium",
+            amount = "45000",
+            advance = "10000",
+            sketch = sketch,
+            photos = listOf("/data/order-photos/sofa.jpg"),
+        )
+        assertNotNull(action)
+        action as BooksAction.Order
+        assertEquals(45_000, action.amount)
+        assertEquals(10_000, action.advance)
+        assertEquals(2, action.qty)
+        assertEquals("pcs", action.unit)
+        assertEquals("Medium", action.priority)
+        assertEquals(sketch, action.sketch)
+
+        val file = File.createTempFile("kai-books", ".json")
+        file.deleteOnExit()
+        val store = BooksStore(file, BooksEngine())
+        store.apply(action, 1_700_000_000_000L)
+        val saved = booksSnapshotFromJson(file.readText()).orders.single()
+        assertEquals(45_000, saved.amount)
+        assertEquals(10_000, saved.advance)
+        assertEquals(2, saved.qty)
+        assertEquals("pcs", saved.unit)
+        assertEquals("Medium", saved.priority)
+        assertEquals(sketch, saved.sketch)
+        assertEquals("/data/order-photos/sofa.jpg", saved.photos.single())
     }
 }

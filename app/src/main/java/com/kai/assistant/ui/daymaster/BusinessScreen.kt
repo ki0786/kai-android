@@ -27,19 +27,22 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -101,18 +104,33 @@ fun BusinessScreen(onBack: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = DayMasterColors.Navy,
         topBar = {
             TopAppBar(
-                title = { Text("Business") },
+                title = { Text("Day Master") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = DayMasterColors.Navy,
+                    titleContentColor = DayMasterColors.Ink,
+                    navigationIconContentColor = DayMasterColors.Ink,
+                ),
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = {
+                        when {
+                            place.moreOpen -> place = place.copy(moreOpen = false)
+                            place.page == BusinessPage.NoteOrder -> {
+                                val back = if (place.workplace == Workplace.Showroom) BusinessPage.Orders else BusinessPage.Home
+                                place = BusinessSection.open(place, back)
+                            }
+                            else -> onBack()
+                        }
+                    }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
             )
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = DayMasterColors.NavyDeep) {
                 BusinessSection.tabs(place.workplace).forEach { tab ->
                     val selected = if (place.moreOpen) {
                         tab == BusinessTab.More
@@ -131,11 +149,19 @@ fun BusinessScreen(onBack: () -> Unit) {
                         },
                         icon = { Icon(tab.icon(), contentDescription = tab.label) },
                         label = { Text(tab.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = DayMasterColors.NavyDeep,
+                            selectedTextColor = DayMasterColors.Accent,
+                            unselectedIconColor = DayMasterColors.Muted,
+                            unselectedTextColor = DayMasterColors.Muted,
+                            indicatorColor = DayMasterColors.Accent,
+                        ),
                     )
                 }
             }
         },
     ) { padding ->
+        CompositionLocalProvider(LocalContentColor provides DayMasterColors.Ink) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -144,33 +170,33 @@ fun BusinessScreen(onBack: () -> Unit) {
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = place.workplace == Workplace.Showroom,
-                    onClick = { place = BusinessSection.switchWorkplace(place, Workplace.Showroom) },
-                    label = { Text("Showroom") },
-                )
-                FilterChip(
-                    selected = place.workplace == Workplace.Factory,
-                    onClick = { place = BusinessSection.switchWorkplace(place, Workplace.Factory) },
-                    label = { Text("Factory") },
-                )
+            DayMasterCard {
+                Text("Workplace", color = DayMasterColors.Muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DayMasterChip(
+                        selected = place.workplace == Workplace.Showroom,
+                        label = "Showroom",
+                        onClick = { place = BusinessSection.switchWorkplace(place, Workplace.Showroom) },
+                    )
+                    DayMasterChip(
+                        selected = place.workplace == Workplace.Factory,
+                        label = "Factory",
+                        onClick = { place = BusinessSection.switchWorkplace(place, Workplace.Factory) },
+                    )
+                }
             }
-            Text(
-                text = "Saved on this phone. Voice commands still save into this same file.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             if (message.isNotBlank()) {
                 Text(message, style = MaterialTheme.typography.bodyMedium)
             }
             if (place.moreOpen) {
                 Text("More", style = MaterialTheme.typography.titleLarge)
                 BusinessSection.more(place.workplace).forEach { page ->
-                    OutlinedButton(
-                        onClick = { place = BusinessSection.open(place, page) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(page.title) }
+                    DayMasterCard {
+                        TextButton(
+                            onClick = { place = BusinessSection.open(place, page) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(page.title, color = DayMasterColors.Ink) }
+                    }
                 }
             } else {
                 Text(place.page.title, style = MaterialTheme.typography.titleLarge)
@@ -179,11 +205,14 @@ fun BusinessScreen(onBack: () -> Unit) {
                         place = BusinessSection.open(place, page)
                     }
                     BusinessPage.Floor -> FloorPage(snapshot, now, zone, ::save, ::saveAll)
-                    BusinessPage.Orders -> OrdersPage(snapshot, ::save) { customer, item ->
+                    BusinessPage.Orders -> OrdersPage(snapshot, ::save, onNote = {
+                        place = BusinessSection.open(place, BusinessPage.NoteOrder)
+                    }) { customer, item ->
                         gstCustomer = customer
                         gstItem = item
                         place = BusinessSection.open(place, BusinessPage.Gst)
                     }
+                    BusinessPage.NoteOrder -> NoteOrderPage(::save)
                     BusinessPage.Counter -> CounterPage(snapshot, ::save)
                     BusinessPage.Quotes -> QuotesPage(snapshot, ::save)
                     BusinessPage.Complaints -> ComplaintsPage(snapshot, ::save)
@@ -195,6 +224,7 @@ fun BusinessScreen(onBack: () -> Unit) {
                     BusinessPage.Gst -> GstPage(gstCustomer, gstItem, onCustomer = { gstCustomer = it }, onItem = { gstItem = it }, save = ::save)
                 }
             }
+        }
         }
     }
 }
@@ -219,10 +249,16 @@ private fun HomePage(
     open: (BusinessPage) -> Unit,
 ) {
     val home = BusinessSection.home(snapshot, now, zone)
-    Text("Walk-ins today: ${home.walkInsToday}")
-    Text("Open orders: ${home.openOrders}")
-    Text("Still to collect: ${formatRupees(home.toCollect)}")
-    Text("Tasks today: ${home.tasksToday}")
+    DayMasterCard {
+        Text("Walk-ins today", color = DayMasterColors.Muted)
+        Text("${home.walkInsToday}", style = MaterialTheme.typography.titleLarge)
+        Text("Open orders", color = DayMasterColors.Muted)
+        Text("${home.openOrders}", style = MaterialTheme.typography.titleLarge)
+        Text("Still to collect", color = DayMasterColors.Muted)
+        Text(formatRupees(home.toCollect), style = MaterialTheme.typography.titleLarge)
+        Text("Tasks today", color = DayMasterColors.Muted)
+        Text("${home.tasksToday}", style = MaterialTheme.typography.titleLarge)
+    }
     Text("Open", style = MaterialTheme.typography.titleMedium)
     BusinessSection.shortcuts(workplace).forEach { page ->
         TextButton(onClick = { open(page) }) { Text(page.title) }
@@ -282,6 +318,7 @@ private fun FloorPage(
 private fun OrdersPage(
     snapshot: BooksSnapshot,
     save: (BooksAction?) -> Unit,
+    onNote: () -> Unit,
     openGst: (String, String) -> Unit,
 ) {
     var customer by remember { mutableStateOf("") }
@@ -290,6 +327,7 @@ private fun OrdersPage(
     var advance by remember { mutableStateOf("") }
     var payCustomer by remember { mutableStateOf("") }
     var payAmount by remember { mutableStateOf("") }
+    Button(onClick = onNote, modifier = Modifier.fillMaxWidth()) { Text("Note down order") }
     NameField(customer, { customer = it }, "Customer")
     NameField(item, { item = it }, "Item")
     NameField(amount, { amount = it }, "Price")
@@ -521,12 +559,7 @@ private fun GstPage(
 
 @Composable
 private fun NameField(value: String, onChange: (String) -> Unit, label: String) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(),
-    )
+    DayMasterField(value, onChange, label)
 }
 
 private fun nextOrderStatus(status: OrderStatus): OrderStatus? = when (status) {

@@ -33,6 +33,15 @@ data class FurnitureOrder(
     val status: OrderStatus,
     val atEpochMs: Long,
     val deliverEpochMs: Long? = null,
+    val qty: Int = 1,
+    val unit: String = "pcs",
+    val priority: String = "Medium",
+    val phone: String = "",
+    val notes: String = "",
+    /** Pen strokes for the order sketch. Empty when the pad was left blank. */
+    val sketch: String = "",
+    /** Reference photos copied onto this phone. Paths, not uploads. */
+    val photos: List<String> = emptyList(),
 )
 
 data class LabourEntry(
@@ -246,6 +255,13 @@ sealed class BooksAction {
         val amount: Long,
         val advance: Long,
         val deliverEpochMs: Long? = null,
+        val qty: Int = 1,
+        val unit: String = "pcs",
+        val priority: String = "Medium",
+        val phone: String = "",
+        val notes: String = "",
+        val sketch: String = "",
+        val photos: List<String> = emptyList(),
     ) : BooksAction()
 
     /** Adds [count] to today's walk-in total. */

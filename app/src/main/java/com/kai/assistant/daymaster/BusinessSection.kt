@@ -21,22 +21,23 @@ enum class BusinessPage(val title: String) {
     Home("Home"),
     Floor("Floor"),
     Orders("Orders"),
-    Counter("Counter"),
+    Counter("Counter billing"),
     Quotes("Quotes"),
-    Complaints("Complaints"),
-    Tasks("Tasks"),
-    Contacts("Buyers and suppliers"),
+    Complaints("After-sales"),
+    Tasks("Today's tasks"),
+    Contacts("Buyers & suppliers"),
     Make("Make"),
     Materials("Materials"),
     Staff("Staff"),
     Gst("GST bill"),
+    NoteOrder("Note down order"),
 }
 
 enum class BusinessTab(val label: String) {
     Home("Home"),
     Floor("Floor"),
     Orders("Orders"),
-    Counter("Counter"),
+    Counter("POS"),
     Make("Make"),
     Materials("Materials"),
     Staff("Staff"),
@@ -80,6 +81,9 @@ object BusinessSection {
 
     fun more(workplace: Workplace): List<BusinessPage> = when (workplace) {
         Workplace.Showroom -> listOf(
+            BusinessPage.Floor,
+            BusinessPage.Counter,
+            BusinessPage.NoteOrder,
             BusinessPage.Quotes,
             BusinessPage.Complaints,
             BusinessPage.Tasks,
@@ -97,11 +101,11 @@ object BusinessSection {
     fun shortcuts(workplace: Workplace): List<BusinessPage> = when (workplace) {
         Workplace.Showroom -> listOf(
             BusinessPage.Floor,
-            BusinessPage.Orders,
+            BusinessPage.NoteOrder,
             BusinessPage.Counter,
-            BusinessPage.Quotes,
         )
         Workplace.Factory -> listOf(
+            BusinessPage.NoteOrder,
             BusinessPage.Make,
             BusinessPage.Materials,
             BusinessPage.Staff,
@@ -120,12 +124,15 @@ object BusinessSection {
     }
 
     fun reachable(workplace: Workplace, page: BusinessPage): Boolean {
-        if (page == BusinessPage.Home) return true
+        if (page == BusinessPage.Home || page == BusinessPage.NoteOrder) return true
         if (tabs(workplace).any { page(it) == page }) return true
         return page in more(workplace)
     }
 
     fun tabFor(workplace: Workplace, page: BusinessPage): BusinessTab {
+        if (page == BusinessPage.NoteOrder) {
+            return if (workplace == Workplace.Showroom) BusinessTab.Orders else BusinessTab.Home
+        }
         val direct = tabs(workplace).firstOrNull { page(it) == page }
         return direct ?: BusinessTab.More
     }
@@ -168,12 +175,44 @@ object BusinessDesk {
     fun walkIns(groups: Int): BooksAction? =
         if (groups == 0) null else BooksAction.WalkIns(groups)
 
-    fun order(customer: String, item: String, amount: String, advance: String): BooksAction? {
+    fun order(customer: String, item: String, amount: String, advance: String): BooksAction? =
+        noteOrder(customer, "", item, "", "1", "pcs", "Medium", amount, advance, "", emptyList())
+
+    /** The Day Master “Note down order” form. The sketch stays in the books file on this phone. */
+    fun noteOrder(
+        customer: String,
+        phone: String,
+        item: String,
+        notes: String,
+        qty: String,
+        unit: String,
+        priority: String,
+        amount: String,
+        advance: String,
+        sketch: String,
+        photos: List<String>,
+    ): BooksAction? {
         val price = rupees(amount) ?: return null
         if (item.isBlank() || price <= 0) return null
+        val count = qty.trim().toIntOrNull() ?: return null
+        if (count < 1) return null
         val paid = if (advance.isBlank()) 0L else rupees(advance) ?: return null
         if (paid > price) return null
-        return BooksAction.Order(customer.trim(), item.trim(), price, paid)
+        val rank = priority.trim().ifBlank { "Medium" }
+        if (rank !in setOf("Low", "Medium", "High")) return null
+        return BooksAction.Order(
+            customer = customer.trim(),
+            item = item.trim(),
+            amount = price,
+            advance = paid,
+            qty = count,
+            unit = unit.trim().ifBlank { "pcs" },
+            priority = rank,
+            phone = phone.trim(),
+            notes = notes.trim(),
+            sketch = sketch.trim(),
+            photos = photos.map { it.trim() }.filter { it.isNotEmpty() },
+        )
     }
 
     fun bookForFactory(customer: String, item: String, amount: String, advance: String): List<BooksAction> {

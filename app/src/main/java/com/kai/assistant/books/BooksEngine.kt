@@ -93,6 +93,7 @@ class BooksEngine(
             return BooksOutcome(snapshot, "The advance can't be more than the price. Nothing was saved.")
         }
         val item = titleParty(action.item).ifBlank { return BooksOutcome(snapshot, "I need the item.") }
+        if (action.qty < 1) return BooksOutcome(snapshot, "I need a quantity of at least 1. Nothing was saved.")
         val customer = titleParty(action.customer).ifBlank { "Walk-in" }
         val order = FurnitureOrder(
             id = ids(),
@@ -103,6 +104,13 @@ class BooksEngine(
             status = OrderStatus.ORDERED,
             atEpochMs = nowMs,
             deliverEpochMs = action.deliverEpochMs,
+            qty = action.qty,
+            unit = action.unit.ifBlank { "pcs" },
+            priority = action.priority.ifBlank { "Medium" },
+            phone = action.phone.trim(),
+            notes = action.notes.trim(),
+            sketch = action.sketch.trim(),
+            photos = action.photos.map { it.trim() }.filter { it.isNotEmpty() },
         )
         var money = snapshot.money
         if (action.advance > 0) {

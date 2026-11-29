@@ -74,12 +74,26 @@ private fun FurnitureOrder.toJson(): JSONObject = JSONObject()
     .put("status", status.name)
     .put("at", atEpochMs)
     .put("deliver", deliverEpochMs ?: JSONObject.NULL)
+    .put("qty", qty)
+    .put("unit", unit)
+    .put("priority", priority)
+    .put("phone", phone)
+    .put("notes", notes)
+    .put("sketch", sketch)
+    .put("photos", JSONArray(photos))
 
 private fun orderFromJson(json: JSONObject): FurnitureOrder? {
     val id = json.optString("id")
     if (id.isBlank()) return null
     val status = enumOrNull<OrderStatus>(json.optString("status")) ?: OrderStatus.ORDERED
     val deliver = if (!json.has("deliver") || json.isNull("deliver")) null else json.optLong("deliver")
+    val photos = buildList {
+        val array = json.optJSONArray("photos") ?: return@buildList
+        for (index in 0 until array.length()) {
+            val path = array.optString(index)
+            if (path.isNotBlank()) add(path)
+        }
+    }
     return FurnitureOrder(
         id = id,
         customer = json.optString("customer"),
@@ -89,6 +103,13 @@ private fun orderFromJson(json: JSONObject): FurnitureOrder? {
         status = status,
         atEpochMs = json.optLong("at"),
         deliverEpochMs = deliver,
+        qty = json.optInt("qty", 1).coerceAtLeast(1),
+        unit = json.optString("unit").ifBlank { "pcs" },
+        priority = json.optString("priority").ifBlank { "Medium" },
+        phone = json.optString("phone"),
+        notes = json.optString("notes"),
+        sketch = json.optString("sketch"),
+        photos = photos,
     )
 }
 
