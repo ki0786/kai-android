@@ -40,6 +40,7 @@ import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksReminders
 import com.kai.assistant.books.BooksSnapshot
 import com.kai.assistant.books.BooksStore
+import com.kai.assistant.books.DueParty
 import com.kai.assistant.books.DueState
 import com.kai.assistant.books.MoneyDirection
 import com.kai.assistant.books.MoneyScope
@@ -432,9 +433,18 @@ private fun DuesSection(
         }
         HorizontalDivider()
     }
-    Text("Vendor payments", style = MaterialTheme.typography.titleMedium)
+    Text("Money due", style = MaterialTheme.typography.titleMedium)
     VendorForm(zone, save)
-    snapshot.vendorDues.asReversed().forEach { due ->
+    snapshot.dues.asReversed().forEach { due ->
+        val state = dueState(due.dueEpochMs, due.paid, now, zone)
+        val whenDue = due.dueEpochMs?.let { " · ${formatDueDate(it, zone)}" }.orEmpty()
+        val order = if (due.order.isBlank()) "" else " · ${due.order}"
+        Text("${due.who.label} ${due.party} · ${formatRupees(due.amount)}$whenDue$order · ${state.name.lowercase().replace('_', ' ')}")
+        if (!due.paid && due.amount > 0) {
+            TextButton(onClick = { save(BooksAction.MarkMoneyDuePaid(due.id)) }) { Text("Mark paid") }
+        }
+    }
+    snapshot.vendorDues.filter { !it.paid && it.amount > 0 }.asReversed().forEach { due ->
         val state = dueState(due.dueEpochMs, due.paid, now, zone)
         val whenDue = due.dueEpochMs?.let { " · ${formatDueDate(it, zone)}" }.orEmpty()
         Text("${due.vendor} · ${formatRupees(due.amount)}$whenDue · ${state.name.lowercase().replace('_', ' ')}")
@@ -474,7 +484,7 @@ private fun VendorForm(zone: ZoneId, save: (BooksAction) -> Unit) {
     Button(onClick = {
         val rupees = amount.filter { it.isDigit() }.toLongOrNull() ?: return@Button
         val due = day.filter { it.isDigit() }.toIntOrNull()?.let { dueOnDayOfMonth(it, ZonedDateTime.now(zone)) }
-        save(BooksAction.VendorDue(vendor, rupees, due))
+        save(BooksAction.MoneyOwed(vendor, DueParty.SUPPLIER, rupees, due))
         vendor = ""
         amount = ""
         day = ""

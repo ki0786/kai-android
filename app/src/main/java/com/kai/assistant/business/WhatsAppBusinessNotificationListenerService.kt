@@ -140,7 +140,12 @@ class WhatsAppBusinessNotificationListenerService : NotificationListenerService(
             }
             is ManagerAction.NotifyPayable -> {
                 BooksStore.get(this).apply(action.due)
-                alert("Money due: ${action.supplierName}", action.notice, action.chatKey)
+                EnquiryStatusNotifier.alertMoneyDue(
+                    this,
+                    title = "Money due: ${action.supplierName}",
+                    body = action.notice,
+                    chatKey = action.chatKey,
+                )
             }
             is ManagerAction.SendOrders -> {
                 action.orders.forEach { BooksStore.get(this).apply(it.record) }

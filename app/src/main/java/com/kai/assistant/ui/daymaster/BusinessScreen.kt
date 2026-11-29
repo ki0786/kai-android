@@ -36,6 +36,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,16 +67,30 @@ import java.time.ZoneId
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BusinessScreen(onBack: () -> Unit) {
+fun BusinessScreen(onBack: () -> Unit, openMoneyDue: Boolean = false) {
     val context = LocalContext.current
     val store = remember { BooksStore.get(context) }
     val snapshot by store.books.collectAsStateWithLifecycle()
-    var place by remember { mutableStateOf(BusinessPlace()) }
+    var place by remember {
+        mutableStateOf(
+            if (openMoneyDue) {
+                BusinessSection.open(BusinessPlace(), BusinessPage.MoneyDue)
+            } else {
+                BusinessPlace()
+            },
+        )
+    }
     var message by remember { mutableStateOf("") }
     var gstCustomer by remember { mutableStateOf("") }
     var gstItem by remember { mutableStateOf("") }
     val zone = remember { ZoneId.systemDefault() }
     val now = System.currentTimeMillis()
+
+    LaunchedEffect(openMoneyDue) {
+        if (openMoneyDue) {
+            place = BusinessSection.open(place, BusinessPage.MoneyDue)
+        }
+    }
 
     fun save(action: BooksAction?) {
         if (action == null) {

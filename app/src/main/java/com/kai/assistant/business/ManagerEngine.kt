@@ -209,6 +209,7 @@ class ManagerEngine(
                 amount = bill,
                 dueEpochMs = null,
                 order = order,
+                linkOpenRequest = true,
             ),
         )
     }

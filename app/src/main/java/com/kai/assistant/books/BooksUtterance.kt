@@ -646,7 +646,7 @@ object BooksUtterance {
         if (party.isBlank()) return null
         val due = dueDayOrNull(match, now)
         if (isOwnerDebtParty(party)) return BooksAction.OwnerDebt(party, amount, due)
-        return BooksAction.VendorDue(party, amount, due)
+        return BooksAction.MoneyOwed(party, DueParty.SUPPLIER, amount, due)
     }
 
     private fun money(text: String): BooksAction? {

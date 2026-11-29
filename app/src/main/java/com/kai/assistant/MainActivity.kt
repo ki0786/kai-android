@@ -21,6 +21,7 @@ import com.kai.assistant.voice.wake.WakeWordController
 
 class MainActivity : ComponentActivity() {
     private var openEnquiryInbox by mutableStateOf(false)
+    private var openMoneyDue by mutableStateOf(false)
     private var voiceLaunchToken by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,6 +37,7 @@ class MainActivity : ComponentActivity() {
                 KaiApp(
                     settingsRepository = app.settingsRepository,
                     openEnquiryInbox = openEnquiryInbox,
+                    openMoneyDue = openMoneyDue,
                     voiceLaunchToken = voiceLaunchToken,
                 )
             }
@@ -65,7 +67,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun consumeIntent(intent: Intent) {
-        openEnquiryInbox = intent.getBooleanExtra(EnquiryStatusNotifier.EXTRA_OPEN_INBOX, false)
+        openMoneyDue = intent.getBooleanExtra(EnquiryStatusNotifier.EXTRA_OPEN_MONEY_DUE, false)
+        openEnquiryInbox = !openMoneyDue &&
+            intent.getBooleanExtra(EnquiryStatusNotifier.EXTRA_OPEN_INBOX, false)
         val token = intent.getLongExtra(EXTRA_AUTO_LISTEN, 0L)
         val voice = intent.getBooleanExtra(EXTRA_OPEN_VOICE, false) || token != 0L
         if (voice) {

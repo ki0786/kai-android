@@ -217,10 +217,11 @@ fun owedToOwner(snapshot: BooksSnapshot): Long {
 
 fun ownerOwes(snapshot: BooksSnapshot): Long {
     val vendors = snapshot.vendorDues.filter { !it.paid }.sumOf { it.amount }
+    val moneyDue = snapshot.dues.filter { !it.paid }.sumOf { it.amount }
     val bills = snapshot.bills.filter { !it.paid }.sumOf { it.amount }
     val labour = snapshot.labour.filter { !it.paid }.sumOf { it.amount }
     val debts = snapshot.debts.sumOf { it.balance.coerceAtLeast(0) }
-    return vendors + bills + labour + debts
+    return vendors + moneyDue + bills + labour + debts
 }
 
 fun monthSales(orders: List<FurnitureOrder>, nowEpochMs: Long, zone: ZoneId): Long {

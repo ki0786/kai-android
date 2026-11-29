@@ -119,8 +119,9 @@ class BooksVoiceTest {
         assertEquals("Rent", paidRent.party)
         val debt = books("I owe the bank 200000") as BooksAction.OwnerDebt
         assertEquals("Bank", debt.lender)
-        val vendor = books("I owe the wood supplier 15000 due on the 10th") as BooksAction.VendorDue
-        assertEquals("Wood Supplier", vendor.vendor)
+        val vendor = books("I owe the wood supplier 15000 due on the 10th") as BooksAction.MoneyOwed
+        assertEquals("Wood Supplier", vendor.party)
+        assertEquals(com.kai.assistant.books.DueParty.SUPPLIER, vendor.who)
         assertEquals(10, java.time.Instant.ofEpochMilli(vendor.dueEpochMs!!).atZone(zone).dayOfMonth)
     }
 

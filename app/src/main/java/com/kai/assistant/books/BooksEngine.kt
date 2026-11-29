@@ -60,7 +60,7 @@ class BooksEngine(
         is BooksAction.GstBill -> speakGstBill(snapshot, action)
         is BooksAction.Catalogue -> recordCatalogue(snapshot, action)
         is BooksAction.PieceWork -> recordPiece(snapshot, action, nowMs)
-        is BooksAction.MoneyOwed -> recordMoneyDue(snapshot, action)
+        is BooksAction.MoneyOwed -> recordMoneyDue(snapshot, action, nowMs)
         is BooksAction.MarkMoneyDuePaid -> markMoneyDuePaid(snapshot, action)
         is BooksAction.ShopProfile -> recordShop(snapshot, action)
     }
@@ -220,13 +220,17 @@ class BooksEngine(
     }
 
     private fun recordVendor(snapshot: BooksSnapshot, action: BooksAction.VendorDue): BooksOutcome {
-        if (action.amount <= 0) return BooksOutcome(snapshot, "I need the amount you owe.")
-        val vendor = titleParty(action.vendor).ifBlank { return BooksOutcome(snapshot, "I need the supplier's name.") }
-        val due = VendorDue(ids(), vendor, action.amount, action.dueEpochMs, paid = false)
-        val whenDue = action.dueEpochMs?.let { " due on ${formatDueDate(it, zone)}" }.orEmpty()
-        val spoken = "Saved on this phone. You owe $vendor ${formatRupees(action.amount)}$whenDue. " +
-            "I will not pay them or message them."
-        return BooksOutcome(snapshot.copy(vendorDues = snapshot.vendorDues + due), spoken)
+        // Same list as Business Money due — do not keep a second vendor-dues model for new rows.
+        return recordMoneyDue(
+            snapshot,
+            BooksAction.MoneyOwed(
+                party = action.vendor,
+                who = DueParty.SUPPLIER,
+                amount = action.amount,
+                dueEpochMs = action.dueEpochMs,
+            ),
+            nowMs = 0L,
+        )
     }
 
     private fun recordReceivable(snapshot: BooksSnapshot, action: BooksAction.Receivable): BooksOutcome {
@@ -398,15 +402,16 @@ class BooksEngine(
             atEpochMs = nowMs,
         )
         val dues = if (payable > 0) {
-            snapshot.vendorDues + VendorDue(
+            snapshot.dues + MoneyDue(
                 id = ids(),
-                vendor = supplier,
+                party = supplier,
+                who = DueParty.SUPPLIER,
                 amount = payable,
                 dueEpochMs = null,
                 paid = false,
             )
         } else {
-            snapshot.vendorDues
+            snapshot.dues
         }
         val advanceLine = if (applied > 0) {
             "Advance already recorded ${formatRupees(applied)}. "
@@ -417,7 +422,7 @@ class BooksEngine(
             advanceLine +
             "Pay ${formatRupees(payable)}. I did not pay, and I did not send UPI or a payment."
         return BooksOutcome(
-            snapshot.copy(supplierBills = snapshot.supplierBills + bill, vendorDues = dues),
+            snapshot.copy(supplierBills = snapshot.supplierBills + bill, dues = dues),
             spoken,
         )
     }
@@ -627,7 +632,11 @@ class BooksEngine(
         )
     }
 
-    private fun recordMoneyDue(snapshot: BooksSnapshot, action: BooksAction.MoneyOwed): BooksOutcome {
+    private fun recordMoneyDue(
+        snapshot: BooksSnapshot,
+        action: BooksAction.MoneyOwed,
+        nowMs: Long,
+    ): BooksOutcome {
         val party = titleParty(action.party).ifBlank {
             return BooksOutcome(snapshot, "I need who is owed. Nothing was saved.")
         }
@@ -637,23 +646,52 @@ class BooksEngine(
         } else {
             action.order.trim()
         }
-        val row = MoneyDue(ids(), party, action.who, action.amount, action.dueEpochMs, paid = false, linked)
+        // Supplier totals linked to a material request subtract a recorded advance once,
+        // store only the payable amount, and write a bill so the advance is not reused.
+        val applyAdvance = action.linkOpenRequest && action.who == DueParty.SUPPLIER
+        val available = if (applyAdvance) recordedAdvanceRupees(snapshot, party) else 0L
+        val applied = if (applyAdvance) minOf(available, action.amount) else 0L
+        val payable = if (applyAdvance) payableRupees(action.amount, applied) else action.amount
+        val row = MoneyDue(ids(), party, action.who, payable, action.dueEpochMs, paid = false, linked)
+        val bills = if (applyAdvance) {
+            snapshot.supplierBills + SupplierBillRecord(
+                id = ids(),
+                supplier = party,
+                billAmount = action.amount,
+                advance = applied,
+                payable = payable,
+                atEpochMs = nowMs,
+            )
+        } else {
+            snapshot.supplierBills
+        }
+        val dues = if (payable > 0) snapshot.dues + row else snapshot.dues
         val whenDue = action.dueEpochMs?.let { " due ${formatDueDate(it, zone)}" }.orEmpty()
         val orderLine = if (row.order.isBlank()) "" else " For ${row.order}."
-        val notice = if (action.linkOpenRequest && action.who == DueParty.SUPPLIER) {
-            val advance = recordedAdvanceRupees(snapshot, party)
-            val payable = payableRupees(action.amount, advance)
+        val notice = if (applyAdvance) {
             OwnerNotice(
                 title = "Money due: $party",
-                body = payableNotice(party, action.amount, advance, payable, row.order),
+                body = payableNotice(party, action.amount, applied, payable, row.order),
             )
         } else {
             null
         }
+        val spoken = if (applyAdvance) {
+            val advanceLine = if (applied > 0) {
+                "Advance already recorded ${formatRupees(applied)}. "
+            } else {
+                "No advance is recorded for $party. "
+            }
+            "Saved on this phone. Bill from $party is ${formatRupees(action.amount)}. " +
+                advanceLine +
+                "Pay ${formatRupees(payable)}.$orderLine I did not send any money."
+        } else {
+            "Saved on this phone. ${action.who.label} $party, ${formatRupees(payable)}$whenDue.$orderLine " +
+                "I did not send any money."
+        }
         return BooksOutcome(
-            snapshot.copy(dues = snapshot.dues + row),
-            "Saved on this phone. ${action.who.label} $party, ${formatRupees(action.amount)}$whenDue.$orderLine " +
-                "I did not send any money.",
+            snapshot.copy(dues = dues, supplierBills = bills),
+            spoken,
             ownerNotice = notice,
         )
     }
@@ -887,6 +925,21 @@ class BooksEngine(
     private data class Settlement(val snapshot: BooksSnapshot, val note: String)
 
     private fun settleOutgoing(snapshot: BooksSnapshot, party: String, payment: Long): Settlement {
+        val moneyDueIndex = snapshot.dues.indexOfFirst {
+            !it.paid && it.amount > 0 && namesMatch(it.party, party)
+        }
+        if (moneyDueIndex >= 0) {
+            val due = snapshot.dues[moneyDueIndex]
+            val left = (due.amount - payment).coerceAtLeast(0)
+            val updated = due.copy(amount = left, paid = left == 0L)
+            val dues = snapshot.dues.mapIndexed { index, row -> if (index == moneyDueIndex) updated else row }
+            val note = if (left == 0L) {
+                "${due.party}'s due is cleared."
+            } else {
+                "${due.party} still has ${formatRupees(left)} due."
+            } + if (payment > due.amount) " The extra is only an expense." else ""
+            return Settlement(snapshot.copy(dues = dues), note)
+        }
         val vendorIndex = snapshot.vendorDues.indexOfFirst {
             !it.paid && it.amount > 0 && namesMatch(it.vendor, party)
         }

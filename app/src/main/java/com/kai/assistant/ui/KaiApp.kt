@@ -20,6 +20,7 @@ import com.kai.assistant.ui.voice.VoiceSessionScreen
 fun KaiApp(
     settingsRepository: SettingsRepository,
     openEnquiryInbox: Boolean = false,
+    openMoneyDue: Boolean = false,
     voiceLaunchToken: Long = 0L,
 ) {
     val navController = rememberNavController()
@@ -27,6 +28,14 @@ fun KaiApp(
     LaunchedEffect(openEnquiryInbox) {
         if (openEnquiryInbox) {
             navController.navigate(KaiDestination.EnquiryInbox.route) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    LaunchedEffect(openMoneyDue) {
+        if (openMoneyDue) {
+            navController.navigate(KaiDestination.Business.route) {
                 launchSingleTop = true
             }
         }
@@ -97,7 +106,10 @@ fun KaiApp(
             BooksScreen(onBack = { navController.popBackStack() })
         }
         composable(KaiDestination.Business.route) {
-            BusinessScreen(onBack = { navController.popBackStack() })
+            BusinessScreen(
+                onBack = { navController.popBackStack() },
+                openMoneyDue = openMoneyDue,
+            )
         }
     }
 }

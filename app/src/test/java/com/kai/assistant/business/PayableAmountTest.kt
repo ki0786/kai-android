@@ -4,9 +4,11 @@ import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksEngine
 import com.kai.assistant.books.BooksSnapshot
 import com.kai.assistant.books.BooksUtterance
+import com.kai.assistant.books.DueParty
 import com.kai.assistant.books.MoneyDirection
 import com.kai.assistant.books.MoneyEntry
 import com.kai.assistant.books.MoneyScope
+import com.kai.assistant.books.ownerOwes
 import com.kai.assistant.books.payableRupees
 import com.kai.assistant.books.recordedAdvanceRupees
 import org.junit.Assert.assertEquals
@@ -56,7 +58,7 @@ class PayableAmountTest {
         )
         assertEquals(0L, first.snapshot.supplierBills.single().payable)
         assertEquals(5_000L, first.snapshot.supplierBills.single().advance)
-        assertTrue(first.snapshot.vendorDues.isEmpty())
+        assertTrue(first.snapshot.dues.isEmpty())
         assertTrue(first.spoken.contains("I did not pay"))
         assertTrue(!first.spoken.contains("UPI") || first.spoken.contains("did not send UPI"))
 
@@ -68,7 +70,48 @@ class PayableAmountTest {
         )
         assertEquals(3_000L, second.snapshot.supplierBills.last().advance)
         assertEquals(1_000L, second.snapshot.supplierBills.last().payable)
-        assertEquals(1_000L, second.snapshot.vendorDues.single().amount)
+        assertEquals(1_000L, second.snapshot.dues.single().amount)
+    }
+
+    @Test
+    fun twoSequentialSupplierTotalsAgainstOneAdvance() {
+        val money = MoneyEntry("m", MoneyDirection.OUT, MoneyScope.BUSINESS, 5_000, "Ravi", "Advance to Ravi", 1L)
+        val engine = BooksEngine { "id-${System.nanoTime()}" }
+        val first = engine.apply(
+            BooksSnapshot(money = listOf(money)),
+            BooksAction.MoneyOwed(
+                party = "Ravi",
+                who = DueParty.SUPPLIER,
+                amount = 15_000,
+                dueEpochMs = null,
+                order = "Teak 10",
+                linkOpenRequest = true,
+            ),
+            2L,
+        )
+        assertEquals(10_000L, first.snapshot.dues.single().amount)
+        assertEquals(5_000L, first.snapshot.supplierBills.single().advance)
+        assertEquals(0L, recordedAdvanceRupees(first.snapshot, "Ravi"))
+        assertTrue(first.ownerNotice!!.body.contains("Pay ₹10,000"))
+
+        val second = engine.apply(
+            first.snapshot,
+            BooksAction.MoneyOwed(
+                party = "Ravi",
+                who = DueParty.SUPPLIER,
+                amount = 8_000,
+                dueEpochMs = null,
+                order = "Teak 6",
+                linkOpenRequest = true,
+            ),
+            3L,
+        )
+        assertEquals(2, second.snapshot.dues.size)
+        assertEquals(8_000L, second.snapshot.dues.last().amount)
+        assertEquals(0L, second.snapshot.supplierBills.last().advance)
+        assertEquals(8_000L, second.snapshot.supplierBills.last().payable)
+        assertEquals(0L, recordedAdvanceRupees(second.snapshot, "Ravi"))
+        assertEquals(18_000L, ownerOwes(second.snapshot))
     }
 
     @Test

@@ -178,11 +178,10 @@ class LocalToolRouter(private val context: Context) {
         val outcome = BooksStore.get(context).apply(command.action)
         BooksReminders.sync(context, outcome)
         outcome.ownerNotice?.let { notice ->
-            EnquiryStatusNotifier.alertOwner(
+            EnquiryStatusNotifier.alertMoneyDue(
                 context,
-                customerName = notice.title,
-                customerText = notice.body,
-                reason = "",
+                title = notice.title,
+                body = notice.body,
                 chatKey = "money-due:${notice.title}",
             )
         }
