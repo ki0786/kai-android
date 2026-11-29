@@ -345,6 +345,54 @@ class DayMasterVoiceTest {
     }
 
     @Test
+    fun materialListAndSupplierTotalStayOnThePhone() {
+        listOf("need 10 teak", "total bill 15000 from Ravi").forEach { phrase ->
+            val match = router.match(phrase)
+            assertNotNull("\"$phrase\" fell through", match)
+            assertTrue(match!!.command.staysOnDevice())
+            assertTrue(match.command is LocalCommand.Books)
+            assertNull(researchQuery(phrase))
+        }
+        val bare = books("need 10 teak") as BooksAction.PurchaseOrder
+        assertEquals("", bare.supplier)
+        assertEquals("Teak 10", bare.lines)
+        val contact = apply("supplier Ravi sells teak at 1500 a sheet")
+        assertEquals("Ravi", contact.snapshot.contacts.single().name)
+        assertEquals("Teak", contact.snapshot.contacts.single().product)
+        val request = engine.apply(contact.snapshot, bare, nowMs)
+        val order = request.snapshot.purchaseOrders.single()
+        assertEquals("Ravi", order.supplier)
+        assertEquals("Teak 10", order.lines)
+        assertTrue(request.spoken.contains("The list is for Ravi"))
+        assertFalse(request.spoken.contains("₹"))
+        assertFalse(request.spoken.contains("1500"))
+        val bill = engine.apply(
+            request.snapshot,
+            books("total bill 15000 from Ravi"),
+            nowMs,
+        )
+        val due = bill.snapshot.dues.single()
+        assertEquals("Ravi", due.party)
+        assertEquals(DueParty.SUPPLIER, due.who)
+        assertEquals(15_000L, due.amount)
+        assertTrue(due.order.contains("Teak"))
+        assertFalse(due.paid)
+        assertTrue(bill.snapshot.money.isEmpty())
+        assertTrue(bill.spoken.contains("I did not send any money"))
+        val notice = bill.ownerNotice
+        assertNotNull(notice)
+        assertEquals("Money due: Ravi", notice!!.title)
+        assertTrue(notice.body.contains("₹15,000"))
+        assertTrue(notice.body.contains("Teak"))
+        assertTrue(notice.body.contains("I did not pay"))
+        assertTrue(notice.body.contains("did not send UPI"))
+        val marked = engine.apply(bill.snapshot, BooksAction.MarkMoneyDuePaid(due.id), nowMs)
+        assertTrue(marked.snapshot.dues.single().paid)
+        assertTrue(marked.snapshot.money.isEmpty())
+        assertNull(marked.ownerNotice)
+    }
+
+    @Test
     fun olderBooksFileStillLoads() {
         val raw = """{"version":1,"orders":[{"id":"o","customer":"A","item":"Bed","amount":1,"advance":0,"status":"ORDERED","at":1}]}"""
         val snapshot = booksSnapshotFromJson(raw)

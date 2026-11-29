@@ -1,6 +1,13 @@
 package com.kai.assistant.books
 
+import com.kai.assistant.business.payableNotice
 import java.time.ZoneId
+
+/** A notification Kaif should see immediately. Posting it does not send money. */
+data class OwnerNotice(
+    val title: String,
+    val body: String,
+)
 
 data class BooksOutcome(
     val snapshot: BooksSnapshot,
@@ -9,6 +16,8 @@ data class BooksOutcome(
     val reorderReminders: List<ReorderReminder> = emptyList(),
     /** Item names whose reorder reminder should be cleared because stock recovered. */
     val clearReorderFor: List<String> = emptyList(),
+    /** Set when a supplier total should raise a money-due notification. */
+    val ownerNotice: OwnerNotice? = null,
 )
 
 /**
@@ -349,7 +358,7 @@ class BooksEngine(
         val spoken = when {
             named.isNotBlank() -> "Saved on this phone. Order for $supplier: $lines. No price was added."
             fromStock.isNotBlank() ->
-                "Saved on this phone. Order for $supplier: $lines. No price was added. I did not message anyone."
+                "Saved on this phone. The list is for $supplier: $lines. No price was added. I did not message anyone."
             else -> {
                 val who = titleParty(action.requestedBy).ifBlank { "Labour" }
                 "Saved on this phone. $who asked for $lines. No supplier is saved for that, so nobody was messaged."
@@ -362,7 +371,11 @@ class BooksEngine(
         val hit = snapshot.materials.firstOrNull { stock ->
             stock.supplier.isNotBlank() && namesMatch(stock.item, lines)
         }
-        return titleParty(hit?.supplier.orEmpty())
+        if (!hit?.supplier.isNullOrBlank()) return titleParty(hit!!.supplier)
+        val contact = snapshot.contacts.firstOrNull { saved ->
+            saved.role == TradeRole.SUPPLIER && saved.name.isNotBlank() && namesMatch(saved.product, lines)
+        }
+        return titleParty(contact?.name.orEmpty())
     }
 
     private fun recordSupplierBill(snapshot: BooksSnapshot, action: BooksAction.SupplierBill, nowMs: Long): BooksOutcome {
@@ -616,13 +629,29 @@ class BooksEngine(
             return BooksOutcome(snapshot, "I need who is owed. Nothing was saved.")
         }
         if (action.amount <= 0) return BooksOutcome(snapshot, "I need the amount. Nothing was saved.")
-        val row = MoneyDue(ids(), party, action.who, action.amount, action.dueEpochMs, paid = false, action.order.trim())
+        val linked = if (action.linkOpenRequest && action.order.isBlank()) {
+            snapshot.purchaseOrders.lastOrNull { namesMatch(it.supplier, party) }?.lines.orEmpty()
+        } else {
+            action.order.trim()
+        }
+        val row = MoneyDue(ids(), party, action.who, action.amount, action.dueEpochMs, paid = false, linked)
         val whenDue = action.dueEpochMs?.let { " due ${formatDueDate(it, zone)}" }.orEmpty()
         val orderLine = if (row.order.isBlank()) "" else " For ${row.order}."
+        val notice = if (action.linkOpenRequest && action.who == DueParty.SUPPLIER) {
+            val advance = recordedAdvanceRupees(snapshot, party)
+            val payable = payableRupees(action.amount, advance)
+            OwnerNotice(
+                title = "Money due: $party",
+                body = payableNotice(party, action.amount, advance, payable, row.order),
+            )
+        } else {
+            null
+        }
         return BooksOutcome(
             snapshot.copy(dues = snapshot.dues + row),
             "Saved on this phone. ${action.who.label} $party, ${formatRupees(action.amount)}$whenDue.$orderLine " +
                 "I did not send any money.",
+            ownerNotice = notice,
         )
     }
 

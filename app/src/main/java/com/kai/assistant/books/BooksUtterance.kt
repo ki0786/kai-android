@@ -34,6 +34,7 @@ object BooksUtterance {
         complaint(text)?.let { return it }
         production(text)?.let { return it }
         tradeContact(text)?.let { return it }
+        supplierTotal(text)?.let { return it }
         customerPayment(text)?.let { return it }
         labour(text, now)?.let { return it }
         labourMaterial(text)?.let { return it }
@@ -448,6 +449,31 @@ object BooksUtterance {
         return BooksAction.TradeContact(role, titleParty(name), titleParty(product), parsed.first, unit)
     }
 
+    /**
+     * "total bill 15000 from Ravi" is the supplier's total for a material request.
+     * It is money still to pay, not a payment and not a backend question.
+     */
+    private fun supplierTotal(text: String): BooksAction.MoneyOwed? {
+        if (Regex("""\b(?:upi|gpay|phonepe|paytm|payment|paid|pay)\b""").containsMatchIn(text)) return null
+        val patterns = listOf(
+            Regex("""^(?:the\s+)?total\s+bill\s+(?:of\s+|is\s+|hai\s+)?$AMOUNT\s+from\s+(?<party>.+)$"""),
+            Regex("""^(?:the\s+)?bill\s+(?:of\s+|is\s+|hai\s+)?$AMOUNT\s+from\s+(?<party>.+)$"""),
+            Regex("""^(?:the\s+)?total\s+(?:of\s+|is\s+|hai\s+)?$AMOUNT\s+from\s+(?<party>.+)$"""),
+            Regex("""^(?:the\s+)?(?:total\s+bill|bill|total)\s+from\s+(?<party>.+?)\s+(?:is\s+|of\s+|hai\s+)?$AMOUNT$"""),
+        )
+        val match = patterns.firstNotNullOfOrNull { it.matchEntire(text) } ?: return null
+        val rupees = amount(match) ?: return null
+        val party = match.groups["party"]?.value.orEmpty().trim()
+        if (party.isBlank() || party.any { it.isDigit() } || party in setOf("me", "us", "you")) return null
+        return BooksAction.MoneyOwed(
+            party = titleParty(party),
+            who = DueParty.SUPPLIER,
+            amount = rupees,
+            dueEpochMs = null,
+            linkOpenRequest = true,
+        )
+    }
+
     private fun customerPayment(text: String): BooksAction.Money? {
         val patterns = listOf(
             Regex("""^(?<party>.+?)\s+(?:has\s+)?paid\s+(?:me\s+|us\s+)?$AMOUNT$"""),
@@ -478,7 +504,7 @@ object BooksUtterance {
             """^(?:material|materials)\s+(?<rest>.+?)\s+(?:needed|required|please)$""",
         ).matchEntire(text) ?: return null
         val lines = MaterialRequestParser.parse(match.groups["rest"]?.value.orEmpty())
-        if (lines.isEmpty() || lines.any { it.unit.isBlank() }) return null
+        if (lines.isEmpty()) return null
         return BooksAction.PurchaseOrder(
             supplier = "",
             requestedBy = "Shop",

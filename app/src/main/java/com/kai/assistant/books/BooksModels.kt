@@ -457,6 +457,8 @@ sealed class BooksAction {
         val amount: Long,
         val dueEpochMs: Long?,
         val order: String = "",
+        /** Fill [order] from the latest material request for this supplier, and tell Kaif. */
+        val linkOpenRequest: Boolean = false,
     ) : BooksAction()
 
     data class MarkMoneyDuePaid(val id: String) : BooksAction()

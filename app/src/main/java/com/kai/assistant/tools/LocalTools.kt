@@ -19,6 +19,7 @@ import android.os.BatteryManager
 import android.provider.Settings
 import android.widget.Toast
 import com.kai.assistant.books.BooksReminders
+import com.kai.assistant.business.EnquiryStatusNotifier
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -176,6 +177,15 @@ class LocalToolRouter(private val context: Context) {
     private fun recordBooks(command: LocalCommand.Books): ToolResult {
         val outcome = BooksStore.get(context).apply(command.action)
         BooksReminders.sync(context, outcome)
+        outcome.ownerNotice?.let { notice ->
+            EnquiryStatusNotifier.alertOwner(
+                context,
+                customerName = notice.title,
+                customerText = notice.body,
+                reason = "",
+                chatKey = "money-due:${notice.title}",
+            )
+        }
         return ToolResult.Ok(outcome.spoken)
     }
 
