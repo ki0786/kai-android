@@ -401,13 +401,22 @@ private fun MoneyDue.toJson(): JSONObject = JSONObject()
     .put("amount", amount)
     .put("due", dueEpochMs ?: JSONObject.NULL)
     .put("paid", paid)
+    .put("order", order)
 
 private fun dueFromJson(json: JSONObject): MoneyDue? {
     val id = json.optString("id")
     if (id.isBlank()) return null
     val who = enumOrNull<DueParty>(json.optString("who")) ?: return null
     val due = if (!json.has("due") || json.isNull("due")) null else json.optLong("due")
-    return MoneyDue(id, json.optString("party"), who, json.optLong("amount"), due, json.optBoolean("paid"))
+    return MoneyDue(
+        id,
+        json.optString("party"),
+        who,
+        json.optLong("amount"),
+        due,
+        json.optBoolean("paid"),
+        json.optString("order"),
+    )
 }
 
 private fun ShopSettings.toJson(): JSONObject = JSONObject()

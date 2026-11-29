@@ -616,11 +616,12 @@ class BooksEngine(
             return BooksOutcome(snapshot, "I need who is owed. Nothing was saved.")
         }
         if (action.amount <= 0) return BooksOutcome(snapshot, "I need the amount. Nothing was saved.")
-        val row = MoneyDue(ids(), party, action.who, action.amount, action.dueEpochMs, paid = false)
+        val row = MoneyDue(ids(), party, action.who, action.amount, action.dueEpochMs, paid = false, action.order.trim())
         val whenDue = action.dueEpochMs?.let { " due ${formatDueDate(it, zone)}" }.orEmpty()
+        val orderLine = if (row.order.isBlank()) "" else " For ${row.order}."
         return BooksOutcome(
             snapshot.copy(dues = snapshot.dues + row),
-            "Saved on this phone. ${action.who.label} $party, ${formatRupees(action.amount)}$whenDue. " +
+            "Saved on this phone. ${action.who.label} $party, ${formatRupees(action.amount)}$whenDue.$orderLine " +
                 "I did not send any money.",
         )
     }

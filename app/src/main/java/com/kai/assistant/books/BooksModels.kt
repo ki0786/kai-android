@@ -225,6 +225,8 @@ data class MoneyDue(
     val amount: Long,
     val dueEpochMs: Long?,
     val paid: Boolean,
+    /** The material order this bill is for. Empty when the due is not tied to one. */
+    val order: String = "",
 )
 
 data class ShopSettings(
@@ -454,6 +456,7 @@ sealed class BooksAction {
         val who: DueParty,
         val amount: Long,
         val dueEpochMs: Long?,
+        val order: String = "",
     ) : BooksAction()
 
     data class MarkMoneyDuePaid(val id: String) : BooksAction()
