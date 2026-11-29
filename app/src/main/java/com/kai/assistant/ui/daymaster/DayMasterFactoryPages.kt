@@ -133,13 +133,9 @@ fun WorkersPayrollPage(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(worker.name, fontWeight = FontWeight.SemiBold)
-                    Text(worker.role.label, color = DayMasterColors.Muted)
+                    Text(BusinessDesk.makes(snapshot, worker.name, worker.role), color = DayMasterColors.Muted)
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(BusinessDesk.rateLabel(worker.pay, worker.rate))
-                    Text(worker.pay.per, color = DayMasterColors.Muted)
-                    Text(BusinessDesk.attendanceWord(snapshot, worker.name, now, zone), color = DayMasterColors.Gold)
-                }
+                Text(BusinessDesk.attendanceWord(snapshot, worker.name, now, zone), color = DayMasterColors.Gold)
             }
         }
     }

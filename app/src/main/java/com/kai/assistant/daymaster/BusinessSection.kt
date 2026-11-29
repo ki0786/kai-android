@@ -14,7 +14,6 @@ import com.kai.assistant.books.Tender
 import com.kai.assistant.books.TradeContact
 import com.kai.assistant.books.TradeRole
 import com.kai.assistant.books.WageKind
-import com.kai.assistant.books.formatRupees
 import com.kai.assistant.books.namesMatch
 import com.kai.assistant.books.owedToOwner
 import java.time.Instant
@@ -371,7 +370,15 @@ object BusinessDesk {
 
     fun autoOrder(): BooksAction = BooksAction.AutoOrder
 
-    fun rateLabel(pay: PayBasis, rate: Long): String = "${formatRupees(rate)}${pay.per.removePrefix("₹")}"
+    /** Role and the pieces they make. The stored rate stays off this line. */
+    fun makes(snapshot: BooksSnapshot, name: String, role: ShopRole): String {
+        val items = snapshot.pieces
+            .filter { namesMatch(it.worker, name) }
+            .map { it.item.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        return (listOf(role.label) + items).distinct().joinToString(", ")
+    }
 
     fun initial(name: String): String =
         name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"

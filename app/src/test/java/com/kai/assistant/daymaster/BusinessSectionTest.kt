@@ -4,8 +4,10 @@ import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksEngine
 import com.kai.assistant.books.DueParty
 import com.kai.assistant.books.PayBasis
+import com.kai.assistant.books.PieceLog
 import com.kai.assistant.books.PriceLine
 import com.kai.assistant.books.ShopRole
+import com.kai.assistant.books.ShopWorker
 import com.kai.assistant.books.TradeRole
 import com.kai.assistant.books.BooksSnapshot
 import com.kai.assistant.books.BooksStore
@@ -236,7 +238,14 @@ class BusinessSectionTest {
         assertEquals("₹/pc", PayBasis.PIECE.per)
         assertEquals("₹/mo", PayBasis.MONTHLY.per)
         assertEquals("R", BusinessDesk.initial("Raju"))
-        assertEquals("₹800/pc", BusinessDesk.rateLabel(PayBasis.PIECE, 800))
+        val polish = ShopWorker("w", "Raju", "", ShopRole.POLISH, PayBasis.PIECE, 40)
+        assertEquals("Polish", BusinessDesk.makes(BooksSnapshot(), "Raju", ShopRole.POLISH))
+        val sofa = BooksSnapshot(pieces = listOf(PieceLog("p", "Raju", "Charli Sofa", 2, 500, 1L)))
+        val makes = BusinessDesk.makes(sofa, polish.name, polish.role)
+        assertEquals("Polish, Charli Sofa", makes)
+        assertTrue(!makes.contains("₹"))
+        assertTrue(!makes.contains("/pc") && !makes.contains("/mo") && !makes.contains("/day"))
+        assertEquals("Carpenter", BusinessDesk.makes(BooksSnapshot(), "Amit", ShopRole.CARPENTER))
 
         assertEquals(DayMasterScreens.Network.title, BusinessPage.Contacts.title)
         assertEquals("Buyers, suppliers & live price comparison", DayMasterScreens.Network.subtitle)

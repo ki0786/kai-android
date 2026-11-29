@@ -826,8 +826,7 @@ class BooksEngine(
         }
         return BooksOutcome(
             snapshot.copy(workers = workers),
-            "Saved on this phone. $name, ${row.role.label}, ${formatRupees(row.rate)}${row.pay.per.removePrefix("₹")}. " +
-                "I did not send any money.",
+            "Saved on this phone. $name, ${row.role.label}. I did not send any money.",
         )
     }
 
