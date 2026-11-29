@@ -550,11 +550,11 @@ class BooksEngine(
     }
 
     private fun recordWalkIns(snapshot: BooksSnapshot, action: BooksAction.WalkIns, nowMs: Long): BooksOutcome {
-        if (action.count <= 0) return BooksOutcome(snapshot, "I need how many walk-ins. Nothing was saved.")
+        if (action.count == 0) return BooksOutcome(snapshot, "I need how many walk-ins. Nothing was saved.")
         val day = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
             .atStartOfDay(zone).toInstant().toEpochMilli()
         val existing = snapshot.walkIns.firstOrNull { it.dayEpochMs == day }
-        val count = (existing?.count ?: 0) + action.count
+        val count = ((existing?.count ?: 0) + action.count).coerceAtLeast(0)
         val row = WalkInDay(existing?.id ?: ids(), day, count)
         val rows = if (existing == null) {
             snapshot.walkIns + row

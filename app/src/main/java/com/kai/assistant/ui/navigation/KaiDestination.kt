@@ -8,4 +8,5 @@ sealed class KaiDestination(val route: String) {
     data object EnquiryInbox : KaiDestination("enquiry_inbox")
     data object BusinessInfo : KaiDestination("business_info")
     data object Books : KaiDestination("books")
+    data object Business : KaiDestination("business")
 }

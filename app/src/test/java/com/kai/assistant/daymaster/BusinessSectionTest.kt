@@ -1,0 +1,109 @@
+package com.kai.assistant.daymaster
+
+import com.kai.assistant.books.BooksEngine
+import com.kai.assistant.books.BooksSnapshot
+import com.kai.assistant.books.BooksStore
+import com.kai.assistant.books.FurnitureOrder
+import com.kai.assistant.books.OrderStatus
+import com.kai.assistant.books.ShopTask
+import com.kai.assistant.books.WalkInDay
+import com.kai.assistant.books.booksSnapshotFromJson
+import com.kai.assistant.ui.navigation.KaiDestination
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.io.File
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+class BusinessSectionTest {
+    @Test
+    fun showroomAndFactoryKeepTheirOwnPages() {
+        assertEquals(KaiDestination.Business.route, "business")
+        assertEquals(
+            listOf(BusinessTab.Home, BusinessTab.Floor, BusinessTab.Orders, BusinessTab.Counter, BusinessTab.More),
+            BusinessSection.tabs(Workplace.Showroom),
+        )
+        assertEquals(
+            listOf(BusinessTab.Home, BusinessTab.Make, BusinessTab.Materials, BusinessTab.Staff, BusinessTab.More),
+            BusinessSection.tabs(Workplace.Factory),
+        )
+        assertEquals(
+            listOf(
+                BusinessPage.Quotes,
+                BusinessPage.Complaints,
+                BusinessPage.Tasks,
+                BusinessPage.Contacts,
+                BusinessPage.Gst,
+            ),
+            BusinessSection.more(Workplace.Showroom),
+        )
+        assertEquals(
+            listOf(BusinessPage.Floor, BusinessPage.Orders, BusinessPage.Counter, BusinessPage.Quotes),
+            BusinessSection.shortcuts(Workplace.Showroom),
+        )
+        assertEquals(
+            listOf(BusinessPage.Make, BusinessPage.Materials, BusinessPage.Staff),
+            BusinessSection.shortcuts(Workplace.Factory),
+        )
+
+        val home = BusinessPlace()
+        assertEquals(Workplace.Showroom, home.workplace)
+        assertEquals(BusinessPage.Home, home.page)
+        val floor = BusinessSection.open(home, BusinessPage.Floor)
+        assertEquals(BusinessPage.Floor, floor.page)
+        assertEquals(false, floor.moreOpen)
+        val factory = BusinessSection.switchWorkplace(floor, Workplace.Factory)
+        assertEquals(Workplace.Factory, factory.workplace)
+        assertEquals(BusinessPage.Home, factory.page)
+
+        val gst = BusinessSection.open(home, BusinessPage.Gst)
+        assertEquals(BusinessPage.Gst, gst.page)
+        assertEquals(BusinessTab.More, BusinessSection.tabFor(Workplace.Showroom, gst.page))
+        assertEquals(BusinessPage.Home, BusinessSection.switchWorkplace(gst, Workplace.Factory).page)
+
+        val tasks = BusinessSection.open(BusinessPlace(Workplace.Factory), BusinessPage.Tasks)
+        assertEquals(BusinessPage.Tasks, tasks.page)
+        assertEquals(BusinessTab.More, BusinessSection.tabFor(Workplace.Factory, tasks.page))
+        assertEquals(BusinessPage.Home, BusinessSection.open(BusinessPlace(Workplace.Factory), BusinessPage.Floor).page)
+        assertEquals(true, BusinessSection.openMore(home).moreOpen)
+    }
+
+    @Test
+    fun homeCountsReadTheBooks() {
+        val zone = ZoneId.of("Asia/Kolkata")
+        val now = ZonedDateTime.of(2026, 11, 29, 17, 0, 0, 0, zone)
+        val day = now.toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+        val snapshot = BooksSnapshot(
+            walkIns = listOf(WalkInDay("w", day, 4)),
+            orders = listOf(
+                FurnitureOrder("o", "Rahul", "Sofa", 45_000, 10_000, OrderStatus.ORDERED, day),
+                FurnitureOrder("q", "Priya", "Bed", 20_000, 0, OrderStatus.QUOTE, day),
+            ),
+            tasks = listOf(ShopTask("t", "Call the carpenter", now.toInstant().toEpochMilli(), "work")),
+        )
+        val home = BusinessSection.home(snapshot, now.toInstant().toEpochMilli(), zone)
+        assertEquals(4, home.walkInsToday)
+        assertEquals(1, home.openOrders)
+        assertEquals(35_000, home.toCollect)
+        assertEquals(1, home.tasksToday)
+    }
+
+    @Test
+    fun savingAWalkInFromTheBusinessScreenWritesTheBooksFile() {
+        val file = File.createTempFile("kai-books", ".json")
+        file.deleteOnExit()
+        val store = BooksStore(file, BooksEngine(ZoneId.of("Asia/Kolkata")))
+        val now = ZonedDateTime.of(2026, 11, 29, 17, 0, 0, 0, ZoneId.of("Asia/Kolkata"))
+            .toInstant().toEpochMilli()
+        assertNull(BusinessDesk.walkIns(0))
+        val added = BusinessDesk.walkIns(3)
+        assertNotNull(added)
+        store.apply(added!!, now)
+        val loaded = booksSnapshotFromJson(file.readText())
+        assertEquals(3, loaded.walkIns.single().count)
+        store.apply(BusinessDesk.walkIns(-1)!!, now)
+        assertEquals(2, booksSnapshotFromJson(file.readText()).walkIns.single().count)
+    }
+}

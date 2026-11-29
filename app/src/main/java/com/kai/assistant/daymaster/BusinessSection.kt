@@ -1,0 +1,275 @@
+package com.kai.assistant.daymaster
+
+import com.kai.assistant.books.BooksAction
+import com.kai.assistant.books.BooksSnapshot
+import com.kai.assistant.books.MoneyDirection
+import com.kai.assistant.books.MoneyScope
+import com.kai.assistant.books.OrderStatus
+import com.kai.assistant.books.ShopStage
+import com.kai.assistant.books.Tender
+import com.kai.assistant.books.TradeRole
+import com.kai.assistant.books.WageKind
+import com.kai.assistant.books.owedToOwner
+import java.time.Instant
+import java.time.ZoneId
+
+/** Day Master's two workplaces. The choice is for this visit; the books file is unchanged. */
+enum class Workplace { Showroom, Factory }
+
+/** A page a person can open inside Business. */
+enum class BusinessPage(val title: String) {
+    Home("Home"),
+    Floor("Floor"),
+    Orders("Orders"),
+    Counter("Counter"),
+    Quotes("Quotes"),
+    Complaints("Complaints"),
+    Tasks("Tasks"),
+    Contacts("Buyers and suppliers"),
+    Make("Make"),
+    Materials("Materials"),
+    Staff("Staff"),
+    Gst("GST bill"),
+}
+
+enum class BusinessTab(val label: String) {
+    Home("Home"),
+    Floor("Floor"),
+    Orders("Orders"),
+    Counter("Counter"),
+    Make("Make"),
+    Materials("Materials"),
+    Staff("Staff"),
+    More("More"),
+}
+
+data class BusinessPlace(
+    val workplace: Workplace = Workplace.Showroom,
+    val page: BusinessPage = BusinessPage.Home,
+    val moreOpen: Boolean = false,
+)
+
+data class BusinessHome(
+    val walkInsToday: Int,
+    val openOrders: Int,
+    val toCollect: Long,
+    val tasksToday: Int,
+)
+
+/**
+ * Where each Day Master page lives. Showroom and Factory share Home.
+ * More is a menu of working pages, not a page of its own.
+ */
+object BusinessSection {
+    fun tabs(workplace: Workplace): List<BusinessTab> = when (workplace) {
+        Workplace.Showroom -> listOf(
+            BusinessTab.Home,
+            BusinessTab.Floor,
+            BusinessTab.Orders,
+            BusinessTab.Counter,
+            BusinessTab.More,
+        )
+        Workplace.Factory -> listOf(
+            BusinessTab.Home,
+            BusinessTab.Make,
+            BusinessTab.Materials,
+            BusinessTab.Staff,
+            BusinessTab.More,
+        )
+    }
+
+    fun more(workplace: Workplace): List<BusinessPage> = when (workplace) {
+        Workplace.Showroom -> listOf(
+            BusinessPage.Quotes,
+            BusinessPage.Complaints,
+            BusinessPage.Tasks,
+            BusinessPage.Contacts,
+            BusinessPage.Gst,
+        )
+        Workplace.Factory -> listOf(
+            BusinessPage.Make,
+            BusinessPage.Materials,
+            BusinessPage.Staff,
+            BusinessPage.Tasks,
+        )
+    }
+
+    fun shortcuts(workplace: Workplace): List<BusinessPage> = when (workplace) {
+        Workplace.Showroom -> listOf(
+            BusinessPage.Floor,
+            BusinessPage.Orders,
+            BusinessPage.Counter,
+            BusinessPage.Quotes,
+        )
+        Workplace.Factory -> listOf(
+            BusinessPage.Make,
+            BusinessPage.Materials,
+            BusinessPage.Staff,
+        )
+    }
+
+    fun page(tab: BusinessTab): BusinessPage? = when (tab) {
+        BusinessTab.Home -> BusinessPage.Home
+        BusinessTab.Floor -> BusinessPage.Floor
+        BusinessTab.Orders -> BusinessPage.Orders
+        BusinessTab.Counter -> BusinessPage.Counter
+        BusinessTab.Make -> BusinessPage.Make
+        BusinessTab.Materials -> BusinessPage.Materials
+        BusinessTab.Staff -> BusinessPage.Staff
+        BusinessTab.More -> null
+    }
+
+    fun reachable(workplace: Workplace, page: BusinessPage): Boolean {
+        if (page == BusinessPage.Home) return true
+        if (tabs(workplace).any { page(it) == page }) return true
+        return page in more(workplace)
+    }
+
+    fun tabFor(workplace: Workplace, page: BusinessPage): BusinessTab {
+        val direct = tabs(workplace).firstOrNull { page(it) == page }
+        return direct ?: BusinessTab.More
+    }
+
+    fun open(place: BusinessPlace, page: BusinessPage): BusinessPlace {
+        if (!reachable(place.workplace, page)) return place
+        return place.copy(page = page, moreOpen = false)
+    }
+
+    fun openMore(place: BusinessPlace): BusinessPlace = place.copy(moreOpen = true)
+
+    fun switchWorkplace(place: BusinessPlace, workplace: Workplace): BusinessPlace {
+        if (place.workplace == workplace) return place.copy(moreOpen = false)
+        val page = if (reachable(workplace, place.page)) place.page else BusinessPage.Home
+        return BusinessPlace(workplace, page, moreOpen = false)
+    }
+
+    fun home(snapshot: BooksSnapshot, nowMs: Long, zone: ZoneId): BusinessHome {
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val walkIns = snapshot.walkIns.firstOrNull {
+            Instant.ofEpochMilli(it.dayEpochMs).atZone(zone).toLocalDate() == today
+        }?.count ?: 0
+        val openOrders = snapshot.orders.count {
+            it.status == OrderStatus.ORDERED || it.status == OrderStatus.IN_PRODUCTION
+        }
+        val tasks = snapshot.tasks.count {
+            Instant.ofEpochMilli(it.atEpochMs).atZone(zone).toLocalDate() == today
+        }
+        return BusinessHome(
+            walkInsToday = walkIns,
+            openOrders = openOrders,
+            toCollect = owedToOwner(snapshot),
+            tasksToday = tasks,
+        )
+    }
+}
+
+/** Turns a Business form into the same books action a voice phrase would save. */
+object BusinessDesk {
+    fun walkIns(groups: Int): BooksAction? =
+        if (groups == 0) null else BooksAction.WalkIns(groups)
+
+    fun order(customer: String, item: String, amount: String, advance: String): BooksAction? {
+        val price = rupees(amount) ?: return null
+        if (item.isBlank() || price <= 0) return null
+        val paid = if (advance.isBlank()) 0L else rupees(advance) ?: return null
+        if (paid > price) return null
+        return BooksAction.Order(customer.trim(), item.trim(), price, paid)
+    }
+
+    fun bookForFactory(customer: String, item: String, amount: String, advance: String): List<BooksAction> {
+        val saved = order(customer, item, amount, advance) ?: return emptyList()
+        return listOf(saved, BooksAction.Production(item.trim(), ShopStage.DESIGN))
+    }
+
+    fun payment(customer: String, amount: String): BooksAction? {
+        val rupees = rupees(amount) ?: return null
+        if (customer.isBlank() || rupees <= 0) return null
+        return BooksAction.Money(
+            direction = MoneyDirection.IN,
+            scope = MoneyScope.BUSINESS,
+            amount = rupees,
+            party = customer.trim(),
+            note = "Payment from ${customer.trim()}",
+        )
+    }
+
+    fun counterSale(item: String, amount: String, tender: Tender): BooksAction? {
+        val rupees = rupees(amount) ?: return null
+        if (item.isBlank() || rupees <= 0) return null
+        return BooksAction.CounterSale(item.trim(), rupees, tender)
+    }
+
+    fun quote(customer: String, item: String, amount: String): BooksAction? {
+        val rupees = rupees(amount) ?: return null
+        if (customer.isBlank() || item.isBlank() || rupees <= 0) return null
+        return BooksAction.Quote(customer.trim(), item.trim(), rupees)
+    }
+
+    fun acceptQuote(customer: String, item: String): BooksAction? {
+        if (customer.isBlank() || item.isBlank()) return null
+        return BooksAction.AcceptQuote(customer.trim(), item.trim())
+    }
+
+    fun complaint(customer: String, issue: String): BooksAction? {
+        if (customer.isBlank() || issue.isBlank()) return null
+        return BooksAction.Complaint(customer.trim(), issue.trim())
+    }
+
+    fun task(title: String, kind: String, hour: Int, nowMs: Long, zone: ZoneId): BooksAction? {
+        if (title.isBlank() || hour !in 0..23) return null
+        val at = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+            .atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+        return BooksAction.ShopTask(title.trim(), at, kind.ifBlank { "work" })
+    }
+
+    fun contact(role: TradeRole, name: String, product: String, price: String, unit: String): BooksAction? {
+        val rupees = rupees(price) ?: return null
+        if (name.isBlank() || product.isBlank() || rupees <= 0) return null
+        return BooksAction.TradeContact(role, name.trim(), product.trim(), rupees, unit.trim())
+    }
+
+    fun stock(item: String, qty: String, unit: String, supplier: String, reorder: String): BooksAction? {
+        if (item.isBlank()) return null
+        val quantity = qty.trim().toDoubleOrNull() ?: return null
+        if (quantity < 0) return null
+        val level = if (reorder.isBlank()) 0.0 else reorder.trim().toDoubleOrNull() ?: return null
+        if (level < 0) return null
+        return BooksAction.Material(item.trim(), quantity, unit.trim(), supplier.trim(), level)
+    }
+
+    fun materialRequest(lines: String): BooksAction? {
+        if (lines.isBlank()) return null
+        return BooksAction.PurchaseOrder(supplier = "", requestedBy = "Shop", lines = lines.trim())
+    }
+
+    fun production(item: String, stage: ShopStage): BooksAction? {
+        if (item.isBlank()) return null
+        return BooksAction.Production(item.trim(), stage)
+    }
+
+    fun attendance(worker: String, present: Boolean): BooksAction? {
+        if (worker.isBlank()) return null
+        return BooksAction.Attendance(worker.trim(), present)
+    }
+
+    fun salary(worker: String, amount: String): BooksAction? = wage(worker, amount, WageKind.SALARY)
+
+    fun advance(worker: String, amount: String): BooksAction? = wage(worker, amount, WageKind.ADVANCE)
+
+    fun gst(customer: String, item: String): BooksAction? {
+        if (customer.isBlank() || item.isBlank()) return null
+        return BooksAction.GstBill(customer.trim(), item.trim())
+    }
+
+    fun nextStage(stage: ShopStage): ShopStage? =
+        ShopStage.entries.getOrNull(stage.ordinal + 1)
+
+    private fun wage(worker: String, amount: String, kind: WageKind): BooksAction? {
+        val rupees = rupees(amount) ?: return null
+        if (worker.isBlank() || rupees <= 0) return null
+        return BooksAction.StaffWage(worker.trim(), rupees, kind)
+    }
+
+    private fun rupees(text: String): Long? =
+        text.filter { it.isDigit() }.toLongOrNull()
+}

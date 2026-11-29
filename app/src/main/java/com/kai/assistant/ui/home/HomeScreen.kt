@@ -58,6 +58,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenEnquiryInbox: () -> Unit = {},
     onOpenBooks: () -> Unit = {},
+    onOpenBusiness: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val presence by WakeRuntime.presence.collectAsStateWithLifecycle()
@@ -149,6 +150,16 @@ fun HomeScreen(
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text(stringResource(R.string.cta_enquiry_inbox))
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onOpenBusiness,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(stringResource(R.string.cta_business))
             }
             Spacer(modifier = Modifier.height(12.dp))
             OutlinedButton(
