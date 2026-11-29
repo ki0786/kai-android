@@ -42,6 +42,7 @@ enum class BusinessPage(val title: String) {
     Gst("GST bill"),
     NoteOrder("Note down order"),
     Catalogue("Catalogue"),
+    Desk("Showroom desk"),
     PieceRate("Piece-rate floor"),
     WageSummary("Wage summary"),
     RawStock("Raw stock"),
@@ -105,6 +106,7 @@ object BusinessSection {
             BusinessPage.Tasks,
             BusinessPage.Contacts,
             BusinessPage.Catalogue,
+            BusinessPage.Desk,
             BusinessPage.Gst,
             BusinessPage.MoneyDue,
             BusinessPage.ShopSettings,
@@ -554,11 +556,32 @@ object BusinessDesk {
 
     fun advance(worker: String, amount: String): BooksAction? = wage(worker, amount, WageKind.ADVANCE)
 
-    fun catalogue(name: String, category: String, price: String, cost: String, size: String): BooksAction? {
+    fun catalogue(
+        name: String,
+        category: String,
+        price: String,
+        cost: String,
+        size: String,
+        qty: String = "",
+        onFloor: Boolean = false,
+        warrantyMonths: String = "",
+    ): BooksAction? {
         val selling = rupees(price) ?: return null
         if (name.isBlank() || selling <= 0) return null
         val made = if (cost.isBlank()) 0L else rupees(cost) ?: return null
-        return BooksAction.Catalogue(name.trim(), category.trim(), selling, made, size.trim())
+        val stock = if (qty.isBlank()) 0 else qty.trim().toIntOrNull() ?: return null
+        val warranty = if (warrantyMonths.isBlank()) 0 else warrantyMonths.trim().toIntOrNull() ?: return null
+        if (stock < 0 || warranty < 0) return null
+        return BooksAction.Catalogue(
+            name.trim(),
+            category.trim(),
+            selling,
+            made,
+            size.trim(),
+            qty = stock,
+            onFloor = onFloor,
+            warrantyMonths = warranty,
+        )
     }
 
     fun pieceWork(worker: String, item: String, count: String, rate: String): BooksAction? {

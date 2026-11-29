@@ -44,6 +44,7 @@ class BooksEngine(
         is BooksAction.UpdateOrder -> updateOrder(snapshot, action)
         is BooksAction.DeleteOrder -> deleteOrder(snapshot, action)
         is BooksAction.SetOrderDelivery -> setOrderDelivery(snapshot, action)
+        is BooksAction.SetDriveStatus -> setDriveStatus(snapshot, action)
         is BooksAction.Summary -> BooksOutcome(snapshot, speakBooks(snapshot, nowMs, zone, action.focus))
         is BooksAction.PurchaseOrder -> recordPurchaseOrder(snapshot, action, nowMs)
         is BooksAction.SupplierBill -> recordSupplierBill(snapshot, action, nowMs)
@@ -68,7 +69,29 @@ class BooksEngine(
         is BooksAction.Quote -> recordQuote(snapshot, action, nowMs)
         is BooksAction.AcceptQuote -> acceptQuote(snapshot, action, nowMs)
         is BooksAction.GstBill -> speakGstBill(snapshot, action)
-        is BooksAction.Catalogue -> recordCatalogue(snapshot, action)
+        is BooksAction.Catalogue -> recordCatalogue(snapshot, action, nowMs)
+        is BooksAction.UpdateCatalogue -> updateCatalogue(snapshot, action)
+        is BooksAction.AdjustCatalogueQty -> adjustCatalogueQty(snapshot, action)
+        is BooksAction.SetCatalogueOnFloor -> setCatalogueOnFloor(snapshot, action)
+        is BooksAction.MarkdownCatalogue -> markdownCatalogue(snapshot, action)
+        is BooksAction.LogOutbox -> logOutbox(snapshot, action, nowMs)
+        is BooksAction.SaveLead -> saveLead(snapshot, action, nowMs)
+        is BooksAction.SetLeadStage -> setLeadStage(snapshot, action)
+        is BooksAction.DeleteLead -> deleteLead(snapshot, action)
+        is BooksAction.SaveVisit -> saveVisit(snapshot, action)
+        is BooksAction.CompleteVisit -> completeVisit(snapshot, action)
+        is BooksAction.DeleteVisit -> deleteVisit(snapshot, action)
+        is BooksAction.SaveLocation -> saveLocation(snapshot, action)
+        is BooksAction.DeleteLocation -> deleteLocation(snapshot, action)
+        is BooksAction.LogActivity -> logActivity(snapshot, action, nowMs)
+        is BooksAction.DeskProfile -> recordDesk(snapshot, action)
+        is BooksAction.SaveReview -> saveReview(snapshot, action, nowMs)
+        is BooksAction.MarkReviewPosted -> markReviewPosted(snapshot, action)
+        is BooksAction.DeleteReview -> deleteReview(snapshot, action)
+        is BooksAction.SaveCampaign -> saveCampaign(snapshot, action, nowMs)
+        is BooksAction.DeleteCampaign -> deleteCampaign(snapshot, action)
+        is BooksAction.SaveDealer -> saveDealer(snapshot, action)
+        is BooksAction.DeleteDealer -> deleteDealer(snapshot, action)
         is BooksAction.PieceWork -> recordPiece(snapshot, action, nowMs)
         is BooksAction.MoneyOwed -> recordMoneyDue(snapshot, action, nowMs)
         is BooksAction.MarkMoneyDuePaid -> markMoneyDuePaid(snapshot, action)
@@ -401,13 +424,32 @@ class BooksEngine(
     private fun setOrderDelivery(snapshot: BooksSnapshot, action: BooksAction.SetOrderDelivery): BooksOutcome {
         val order = snapshot.orders.firstOrNull { it.id == action.id }
             ?: return BooksOutcome(snapshot, "I couldn't find that order.")
+        val slot = action.slot.trim().uppercase()
         val orders = snapshot.orders.map {
-            if (it.id == order.id) it.copy(deliverEpochMs = action.deliverEpochMs) else it
+            if (it.id == order.id) {
+                it.copy(deliverEpochMs = action.deliverEpochMs, deliverSlot = slot)
+            } else {
+                it
+            }
         }
         val whenDue = action.deliverEpochMs?.let { "Deliver ${formatDueDate(it, zone)}." }.orEmpty()
+        val slotWord = if (slot.isBlank()) "" else " Slot $slot."
         return BooksOutcome(
             snapshot.copy(orders = orders),
-            "Saved on this phone. ${order.customer}'s ${order.item}. $whenDue I did not message anyone.",
+            "Saved on this phone. ${order.customer}'s ${order.item}. $whenDue$slotWord I did not message anyone.",
+        )
+    }
+
+    private fun setDriveStatus(snapshot: BooksSnapshot, action: BooksAction.SetDriveStatus): BooksOutcome {
+        val order = snapshot.orders.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that order.")
+        val orders = snapshot.orders.map {
+            if (it.id == order.id) it.copy(driveStatus = action.status) else it
+        }
+        val word = action.status?.label ?: "cleared"
+        return BooksOutcome(
+            snapshot.copy(orders = orders),
+            "Saved on this phone. ${order.customer}'s ${order.item} drive is $word. I did not message anyone.",
         )
     }
 
@@ -633,7 +675,7 @@ class BooksEngine(
         return BooksOutcome(snapshot, spoken)
     }
 
-    private fun recordCatalogue(snapshot: BooksSnapshot, action: BooksAction.Catalogue): BooksOutcome {
+    private fun recordCatalogue(snapshot: BooksSnapshot, action: BooksAction.Catalogue, nowMs: Long): BooksOutcome {
         val name = titleParty(action.name).ifBlank {
             return BooksOutcome(snapshot, "I need the piece name. Nothing was saved.")
         }
@@ -647,6 +689,18 @@ class BooksEngine(
             price = action.price,
             cost = action.cost,
             size = action.size.trim(),
+            qty = when {
+                existing == null -> action.qty.coerceAtLeast(0)
+                action.qty > 0 -> action.qty
+                else -> existing.qty
+            },
+            onFloor = if (existing == null) action.onFloor else action.onFloor || existing.onFloor,
+            atEpochMs = existing?.atEpochMs?.takeIf { it > 0L } ?: nowMs,
+            warrantyMonths = when {
+                existing == null -> action.warrantyMonths.coerceAtLeast(0)
+                action.warrantyMonths > 0 -> action.warrantyMonths
+                else -> existing.warrantyMonths
+            },
         )
         val rows = if (existing == null) {
             snapshot.catalogue + piece
@@ -658,6 +712,68 @@ class BooksEngine(
             "Saved on this phone. $name, ${piece.category.ifBlank { "uncategorised" }}, " +
                 "${formatRupees(piece.price)}, cost ${formatRupees(piece.cost)}" +
                 (if (piece.size.isBlank()) "." else ", ${piece.size}."),
+        )
+    }
+
+    private fun updateCatalogue(snapshot: BooksSnapshot, action: BooksAction.UpdateCatalogue): BooksOutcome {
+        val existing = snapshot.catalogue.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that piece.")
+        val name = titleParty(action.name).ifBlank {
+            return BooksOutcome(snapshot, "I need the piece name. Nothing was saved.")
+        }
+        if (action.price <= 0) return BooksOutcome(snapshot, "I need the price. Nothing was saved.")
+        if (action.cost < 0) return BooksOutcome(snapshot, "Cost can't be negative. Nothing was saved.")
+        val piece = existing.copy(
+            name = name,
+            category = titleParty(action.category),
+            price = action.price,
+            cost = action.cost,
+            size = action.size.trim(),
+            qty = action.qty.coerceAtLeast(0),
+            onFloor = action.onFloor,
+            warrantyMonths = action.warrantyMonths.coerceAtLeast(0),
+        )
+        return BooksOutcome(
+            snapshot.copy(catalogue = snapshot.catalogue.map { if (it.id == piece.id) piece else it }),
+            "Saved on this phone. Updated $name.",
+        )
+    }
+
+    private fun adjustCatalogueQty(snapshot: BooksSnapshot, action: BooksAction.AdjustCatalogueQty): BooksOutcome {
+        val piece = snapshot.catalogue.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that piece.")
+        val qty = (piece.qty + action.delta).coerceAtLeast(0)
+        return BooksOutcome(
+            snapshot.copy(
+                catalogue = snapshot.catalogue.map { if (it.id == piece.id) it.copy(qty = qty) else it },
+            ),
+            "Saved on this phone. ${piece.name} qty is $qty.",
+        )
+    }
+
+    private fun setCatalogueOnFloor(snapshot: BooksSnapshot, action: BooksAction.SetCatalogueOnFloor): BooksOutcome {
+        val piece = snapshot.catalogue.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that piece.")
+        return BooksOutcome(
+            snapshot.copy(
+                catalogue = snapshot.catalogue.map {
+                    if (it.id == piece.id) it.copy(onFloor = action.onFloor) else it
+                },
+            ),
+            "Saved on this phone. ${piece.name} is ${if (action.onFloor) "on the floor" else "off the floor"}.",
+        )
+    }
+
+    private fun markdownCatalogue(snapshot: BooksSnapshot, action: BooksAction.MarkdownCatalogue): BooksOutcome {
+        val piece = snapshot.catalogue.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that piece.")
+        val pct = action.pct.coerceIn(1, 90)
+        val price = (piece.price * (100 - pct) / 100).coerceAtLeast(0)
+        return BooksOutcome(
+            snapshot.copy(
+                catalogue = snapshot.catalogue.map { if (it.id == piece.id) it.copy(price = price) else it },
+            ),
+            "Saved on this phone. ${piece.name} marked down ${pct}% to ${formatRupees(price)}.",
         )
     }
 
@@ -768,6 +884,287 @@ class BooksEngine(
             snapshot.copy(shop = shop),
             "Saved on this phone. ${shop.shopName}. I did not file a return.",
         )
+    }
+
+    private fun logOutbox(snapshot: BooksSnapshot, action: BooksAction.LogOutbox, nowMs: Long): BooksOutcome {
+        val body = action.body.trim()
+        if (body.isBlank()) return BooksOutcome(snapshot, "I need the message. Nothing was saved.")
+        val row = OutboxMessage(
+            id = ids(),
+            kind = action.kind,
+            toName = titleParty(action.toName),
+            toPhone = action.toPhone.trim(),
+            body = body,
+            atEpochMs = nowMs,
+            orderId = action.orderId.trim(),
+            leadId = action.leadId.trim(),
+        )
+        val note = "Outbox: ${row.kind.label} to ${row.toName.ifBlank { row.toPhone.ifBlank { "contact" } }}"
+        return BooksOutcome(
+            appendActivity(snapshot.copy(outbox = snapshot.outbox + row), note, "outbox", nowMs),
+            "Saved on this phone. Logged ${row.kind.label} message. I did not send it again.",
+        )
+    }
+
+    private fun saveLead(snapshot: BooksSnapshot, action: BooksAction.SaveLead, nowMs: Long): BooksOutcome {
+        val customer = titleParty(action.customer).ifBlank {
+            return BooksOutcome(snapshot, "I need the customer. Nothing was saved.")
+        }
+        val existing = action.id.trim().takeIf { it.isNotBlank() }
+            ?.let { id -> snapshot.leads.firstOrNull { it.id == id } }
+        val row = DeskLead(
+            id = existing?.id ?: ids(),
+            customer = customer,
+            phone = action.phone.trim(),
+            liked = action.liked.trim(),
+            budget = action.budget.coerceAtLeast(0),
+            room = action.room.trim(),
+            source = action.source.trim(),
+            notes = action.notes.trim(),
+            stage = existing?.stage ?: LeadStage.NEW,
+            atEpochMs = existing?.atEpochMs ?: nowMs,
+        )
+        val leads = if (existing == null) snapshot.leads + row else snapshot.leads.map {
+            if (it.id == row.id) row else it
+        }
+        return BooksOutcome(
+            appendActivity(snapshot.copy(leads = leads), "Lead: $customer", "leads", nowMs),
+            "Saved on this phone. Lead for $customer.",
+        )
+    }
+
+    private fun setLeadStage(snapshot: BooksSnapshot, action: BooksAction.SetLeadStage): BooksOutcome {
+        val lead = snapshot.leads.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that lead.")
+        return BooksOutcome(
+            snapshot.copy(
+                leads = snapshot.leads.map {
+                    if (it.id == lead.id) it.copy(stage = action.stage) else it
+                },
+            ),
+            "Saved on this phone. ${lead.customer} is ${action.stage.label}.",
+        )
+    }
+
+    private fun deleteLead(snapshot: BooksSnapshot, action: BooksAction.DeleteLead): BooksOutcome {
+        val lead = snapshot.leads.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that lead.")
+        return BooksOutcome(
+            snapshot.copy(leads = snapshot.leads.filterNot { it.id == lead.id }),
+            "Saved on this phone. Removed lead for ${lead.customer}.",
+        )
+    }
+
+    private fun saveVisit(snapshot: BooksSnapshot, action: BooksAction.SaveVisit): BooksOutcome {
+        val customer = titleParty(action.customer).ifBlank {
+            return BooksOutcome(snapshot, "I need the customer. Nothing was saved.")
+        }
+        if (action.atEpochMs <= 0L) return BooksOutcome(snapshot, "I need the visit time. Nothing was saved.")
+        val existing = action.id.trim().takeIf { it.isNotBlank() }
+            ?.let { id -> snapshot.visits.firstOrNull { it.id == id } }
+        val row = DeskVisit(
+            id = existing?.id ?: ids(),
+            customer = customer,
+            phone = action.phone.trim(),
+            atEpochMs = action.atEpochMs,
+            note = action.note.trim(),
+            done = existing?.done ?: false,
+        )
+        val visits = if (existing == null) snapshot.visits + row else snapshot.visits.map {
+            if (it.id == row.id) row else it
+        }
+        return BooksOutcome(
+            snapshot.copy(visits = visits),
+            "Saved on this phone. Visit for $customer.",
+        )
+    }
+
+    private fun completeVisit(snapshot: BooksSnapshot, action: BooksAction.CompleteVisit): BooksOutcome {
+        val visit = snapshot.visits.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that visit.")
+        return BooksOutcome(
+            snapshot.copy(
+                visits = snapshot.visits.map {
+                    if (it.id == visit.id) it.copy(done = true) else it
+                },
+            ),
+            "Saved on this phone. ${visit.customer}'s visit is done.",
+        )
+    }
+
+    private fun deleteVisit(snapshot: BooksSnapshot, action: BooksAction.DeleteVisit): BooksOutcome {
+        val visit = snapshot.visits.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that visit.")
+        return BooksOutcome(
+            snapshot.copy(visits = snapshot.visits.filterNot { it.id == visit.id }),
+            "Saved on this phone. Removed visit for ${visit.customer}.",
+        )
+    }
+
+    private fun saveLocation(snapshot: BooksSnapshot, action: BooksAction.SaveLocation): BooksOutcome {
+        val name = titleParty(action.name).ifBlank {
+            return BooksOutcome(snapshot, "I need the location name. Nothing was saved.")
+        }
+        val existing = action.id.trim().takeIf { it.isNotBlank() }
+            ?.let { id -> snapshot.locations.firstOrNull { it.id == id } }
+        val row = DeskLocation(
+            id = existing?.id ?: ids(),
+            name = name,
+            kind = action.kind,
+            address = action.address.trim(),
+        )
+        val locations = if (existing == null) snapshot.locations + row else snapshot.locations.map {
+            if (it.id == row.id) row else it
+        }
+        return BooksOutcome(
+            snapshot.copy(locations = locations),
+            "Saved on this phone. ${row.kind.label}: $name.",
+        )
+    }
+
+    private fun deleteLocation(snapshot: BooksSnapshot, action: BooksAction.DeleteLocation): BooksOutcome {
+        val location = snapshot.locations.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that location.")
+        return BooksOutcome(
+            snapshot.copy(locations = snapshot.locations.filterNot { it.id == location.id }),
+            "Saved on this phone. Removed ${location.name}.",
+        )
+    }
+
+    private fun logActivity(snapshot: BooksSnapshot, action: BooksAction.LogActivity, nowMs: Long): BooksOutcome {
+        val text = action.text.trim()
+        if (text.isBlank()) return BooksOutcome(snapshot, "I need the note. Nothing was saved.")
+        return BooksOutcome(
+            appendActivity(snapshot, text, action.section.trim(), nowMs),
+            "Saved on this phone. Logged on the desk.",
+        )
+    }
+
+    private fun recordDesk(snapshot: BooksSnapshot, action: BooksAction.DeskProfile): BooksOutcome {
+        val desk = DeskSettings(
+            shopName = action.shopName.trim(),
+            gstin = action.gstin.trim().uppercase(),
+            state = action.state.trim(),
+            discountLimitPct = action.discountLimitPct.coerceIn(0, 100),
+            captureTarget = action.captureTarget.coerceAtLeast(0),
+        )
+        return BooksOutcome(
+            snapshot.copy(desk = desk),
+            "Saved on this phone. Showroom desk settings. I did not file a return.",
+        )
+    }
+
+    private fun saveReview(snapshot: BooksSnapshot, action: BooksAction.SaveReview, nowMs: Long): BooksOutcome {
+        val text = action.text.trim()
+        if (text.isBlank()) return BooksOutcome(snapshot, "I need the review text. Nothing was saved.")
+        val existing = action.id.trim().takeIf { it.isNotBlank() }
+            ?.let { id -> snapshot.reviews.firstOrNull { it.id == id } }
+        val row = DeskReview(
+            id = existing?.id ?: ids(),
+            customer = titleParty(action.customer),
+            text = text,
+            atEpochMs = existing?.atEpochMs ?: nowMs,
+            posted = action.posted || (existing?.posted == true),
+        )
+        val reviews = if (existing == null) snapshot.reviews + row else snapshot.reviews.map {
+            if (it.id == row.id) row else it
+        }
+        return BooksOutcome(
+            snapshot.copy(reviews = reviews),
+            "Saved on this phone. Review draft for ${row.customer.ifBlank { "customer" }}.",
+        )
+    }
+
+    private fun markReviewPosted(snapshot: BooksSnapshot, action: BooksAction.MarkReviewPosted): BooksOutcome {
+        val review = snapshot.reviews.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that review.")
+        return BooksOutcome(
+            snapshot.copy(
+                reviews = snapshot.reviews.map {
+                    if (it.id == review.id) it.copy(posted = true) else it
+                },
+            ),
+            "Saved on this phone. Marked review as posted. I did not publish it.",
+        )
+    }
+
+    private fun deleteReview(snapshot: BooksSnapshot, action: BooksAction.DeleteReview): BooksOutcome {
+        val review = snapshot.reviews.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that review.")
+        return BooksOutcome(
+            snapshot.copy(reviews = snapshot.reviews.filterNot { it.id == review.id }),
+            "Saved on this phone. Removed review.",
+        )
+    }
+
+    private fun saveCampaign(snapshot: BooksSnapshot, action: BooksAction.SaveCampaign, nowMs: Long): BooksOutcome {
+        val title = action.title.trim().ifBlank {
+            return BooksOutcome(snapshot, "I need the campaign title. Nothing was saved.")
+        }
+        val existing = action.id.trim().takeIf { it.isNotBlank() }
+            ?.let { id -> snapshot.campaigns.firstOrNull { it.id == id } }
+        val row = DeskCampaign(
+            id = existing?.id ?: ids(),
+            title = title,
+            offer = action.offer.trim(),
+            atEpochMs = existing?.atEpochMs ?: nowMs,
+        )
+        val campaigns = if (existing == null) snapshot.campaigns + row else snapshot.campaigns.map {
+            if (it.id == row.id) row else it
+        }
+        return BooksOutcome(
+            snapshot.copy(campaigns = campaigns),
+            "Saved on this phone. Campaign $title.",
+        )
+    }
+
+    private fun deleteCampaign(snapshot: BooksSnapshot, action: BooksAction.DeleteCampaign): BooksOutcome {
+        val campaign = snapshot.campaigns.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that campaign.")
+        return BooksOutcome(
+            snapshot.copy(campaigns = snapshot.campaigns.filterNot { it.id == campaign.id }),
+            "Saved on this phone. Removed ${campaign.title}.",
+        )
+    }
+
+    private fun saveDealer(snapshot: BooksSnapshot, action: BooksAction.SaveDealer): BooksOutcome {
+        val name = titleParty(action.name).ifBlank {
+            return BooksOutcome(snapshot, "I need the dealer name. Nothing was saved.")
+        }
+        val existing = action.id.trim().takeIf { it.isNotBlank() }
+            ?.let { id -> snapshot.dealers.firstOrNull { it.id == id } }
+        val row = DeskDealer(
+            id = existing?.id ?: ids(),
+            name = name,
+            phone = action.phone.trim(),
+            city = action.city.trim(),
+        )
+        val dealers = if (existing == null) snapshot.dealers + row else snapshot.dealers.map {
+            if (it.id == row.id) row else it
+        }
+        return BooksOutcome(
+            snapshot.copy(dealers = dealers),
+            "Saved on this phone. Dealer $name.",
+        )
+    }
+
+    private fun deleteDealer(snapshot: BooksSnapshot, action: BooksAction.DeleteDealer): BooksOutcome {
+        val dealer = snapshot.dealers.firstOrNull { it.id == action.id }
+            ?: return BooksOutcome(snapshot, "I couldn't find that dealer.")
+        return BooksOutcome(
+            snapshot.copy(dealers = snapshot.dealers.filterNot { it.id == dealer.id }),
+            "Saved on this phone. Removed ${dealer.name}.",
+        )
+    }
+
+    private fun appendActivity(
+        snapshot: BooksSnapshot,
+        text: String,
+        section: String,
+        nowMs: Long,
+    ): BooksSnapshot {
+        val row = DeskActivity(ids(), text, nowMs, section)
+        return snapshot.copy(activity = (snapshot.activity + row).takeLast(200))
     }
 
     private fun recordWalkIns(snapshot: BooksSnapshot, action: BooksAction.WalkIns, nowMs: Long): BooksOutcome {

@@ -255,6 +255,13 @@ fun BusinessScreen(onBack: () -> Unit, openMoneyDue: Boolean = false) {
                         save = ::save,
                     )
                     BusinessPage.Catalogue -> CataloguePage(snapshot, ::save)
+                    BusinessPage.Desk -> DeskPage(
+                        snapshot = snapshot,
+                        now = now,
+                        zone = zone,
+                        save = ::save,
+                        openPage = { page -> place = BusinessSection.open(place, page) },
+                    )
                     BusinessPage.PieceRate -> PieceRatePage(snapshot, ::save)
                     BusinessPage.WageSummary -> WageSummaryPage(snapshot, now, zone)
                     BusinessPage.RawStock -> RawStockPage(snapshot, ::save)

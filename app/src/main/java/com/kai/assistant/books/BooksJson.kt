@@ -28,6 +28,15 @@ fun BooksSnapshot.toJson(): JSONObject = JSONObject()
     .put("dues", dues.toJson { it.toJson() })
     .put("shop", shop.toJson())
     .put("workers", workers.toJson { it.toJson() })
+    .put("leads", leads.toJson { it.toJson() })
+    .put("visits", visits.toJson { it.toJson() })
+    .put("outbox", outbox.toJson { it.toJson() })
+    .put("activity", activity.toJson { it.toJson() })
+    .put("locations", locations.toJson { it.toJson() })
+    .put("reviews", reviews.toJson { it.toJson() })
+    .put("campaigns", campaigns.toJson { it.toJson() })
+    .put("dealers", dealers.toJson { it.toJson() })
+    .put("desk", desk.toJson())
 
 fun booksSnapshotFromJson(raw: String): BooksSnapshot {
     val json = JSONObject(raw)
@@ -55,6 +64,15 @@ fun booksSnapshotFromJson(raw: String): BooksSnapshot {
         dues = json.optJSONArray("dues").toList { dueFromJson(it) },
         shop = shopFromJson(json.optJSONObject("shop")),
         workers = json.optJSONArray("workers").toList { workerFromJson(it) },
+        leads = json.optJSONArray("leads").toList { leadFromJson(it) },
+        visits = json.optJSONArray("visits").toList { visitFromJson(it) },
+        outbox = json.optJSONArray("outbox").toList { outboxFromJson(it) },
+        activity = json.optJSONArray("activity").toList { activityFromJson(it) },
+        locations = json.optJSONArray("locations").toList { locationFromJson(it) },
+        reviews = json.optJSONArray("reviews").toList { reviewFromJson(it) },
+        campaigns = json.optJSONArray("campaigns").toList { campaignFromJson(it) },
+        dealers = json.optJSONArray("dealers").toList { dealerFromJson(it) },
+        desk = deskFromJson(json.optJSONObject("desk")),
     )
 }
 
@@ -91,6 +109,8 @@ private fun FurnitureOrder.toJson(): JSONObject = JSONObject()
     .put("notes", notes)
     .put("sketch", sketch)
     .put("photos", JSONArray(photos))
+    .put("slot", deliverSlot)
+    .put("drive", driveStatus?.name ?: JSONObject.NULL)
 
 private fun orderFromJson(json: JSONObject): FurnitureOrder? {
     val id = json.optString("id")
@@ -104,6 +124,8 @@ private fun orderFromJson(json: JSONObject): FurnitureOrder? {
             if (path.isNotBlank()) add(path)
         }
     }
+    val driveRaw = json.optString("drive")
+    val drive = if (driveRaw.isBlank() || json.isNull("drive")) null else enumOrNull<DriveStatus>(driveRaw)
     return FurnitureOrder(
         id = id,
         customer = json.optString("customer"),
@@ -120,6 +142,8 @@ private fun orderFromJson(json: JSONObject): FurnitureOrder? {
         notes = json.optString("notes"),
         sketch = json.optString("sketch"),
         photos = photos,
+        deliverSlot = json.optString("slot"),
+        driveStatus = drive,
     )
 }
 
@@ -427,17 +451,25 @@ private fun CataloguePiece.toJson(): JSONObject = JSONObject()
     .put("price", price)
     .put("cost", cost)
     .put("size", size)
+    .put("qty", qty)
+    .put("onFloor", onFloor)
+    .put("at", atEpochMs)
+    .put("warranty", warrantyMonths)
 
 private fun catalogueFromJson(json: JSONObject): CataloguePiece? {
     val id = json.optString("id")
     if (id.isBlank()) return null
     return CataloguePiece(
-        id,
-        json.optString("name"),
-        json.optString("category"),
-        json.optLong("price"),
-        json.optLong("cost"),
-        json.optString("size"),
+        id = id,
+        name = json.optString("name"),
+        category = json.optString("category"),
+        price = json.optLong("price"),
+        cost = json.optLong("cost"),
+        size = json.optString("size"),
+        qty = json.optInt("qty", 0).coerceAtLeast(0),
+        onFloor = json.optBoolean("onFloor", false),
+        atEpochMs = json.optLong("at"),
+        warrantyMonths = json.optInt("warranty", 0).coerceAtLeast(0),
     )
 }
 
@@ -500,6 +532,189 @@ private fun shopFromJson(json: JSONObject?): ShopSettings {
         phone = json.optString("phone"),
         gstin = json.optString("gstin"),
         address = json.optString("address"),
+    )
+}
+
+private fun DeskSettings.toJson(): JSONObject = JSONObject()
+    .put("shopName", shopName)
+    .put("gstin", gstin)
+    .put("state", state)
+    .put("discountLimitPct", discountLimitPct)
+    .put("captureTarget", captureTarget)
+
+private fun deskFromJson(json: JSONObject?): DeskSettings {
+    if (json == null) return DeskSettings()
+    return DeskSettings(
+        shopName = json.optString("shopName"),
+        gstin = json.optString("gstin"),
+        state = json.optString("state"),
+        discountLimitPct = json.optInt("discountLimitPct", 10),
+        captureTarget = json.optInt("captureTarget", 0).coerceAtLeast(0),
+    )
+}
+
+private fun DeskLead.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("customer", customer)
+    .put("phone", phone)
+    .put("liked", liked)
+    .put("budget", budget)
+    .put("room", room)
+    .put("source", source)
+    .put("notes", notes)
+    .put("stage", stage.name)
+    .put("at", atEpochMs)
+
+private fun leadFromJson(json: JSONObject): DeskLead? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    val stage = enumOrNull<LeadStage>(json.optString("stage")) ?: LeadStage.NEW
+    return DeskLead(
+        id = id,
+        customer = json.optString("customer"),
+        phone = json.optString("phone"),
+        liked = json.optString("liked"),
+        budget = json.optLong("budget"),
+        room = json.optString("room"),
+        source = json.optString("source"),
+        notes = json.optString("notes"),
+        stage = stage,
+        atEpochMs = json.optLong("at"),
+    )
+}
+
+private fun DeskVisit.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("customer", customer)
+    .put("phone", phone)
+    .put("at", atEpochMs)
+    .put("note", note)
+    .put("done", done)
+
+private fun visitFromJson(json: JSONObject): DeskVisit? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    return DeskVisit(
+        id = id,
+        customer = json.optString("customer"),
+        phone = json.optString("phone"),
+        atEpochMs = json.optLong("at"),
+        note = json.optString("note"),
+        done = json.optBoolean("done"),
+    )
+}
+
+private fun OutboxMessage.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("kind", kind.name)
+    .put("toName", toName)
+    .put("toPhone", toPhone)
+    .put("body", body)
+    .put("at", atEpochMs)
+    .put("orderId", orderId)
+    .put("leadId", leadId)
+
+private fun outboxFromJson(json: JSONObject): OutboxMessage? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    val kind = enumOrNull<OutboxKind>(json.optString("kind")) ?: OutboxKind.OTHER
+    return OutboxMessage(
+        id = id,
+        kind = kind,
+        toName = json.optString("toName"),
+        toPhone = json.optString("toPhone"),
+        body = json.optString("body"),
+        atEpochMs = json.optLong("at"),
+        orderId = json.optString("orderId"),
+        leadId = json.optString("leadId"),
+    )
+}
+
+private fun DeskActivity.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("text", text)
+    .put("at", atEpochMs)
+    .put("section", section)
+
+private fun activityFromJson(json: JSONObject): DeskActivity? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    return DeskActivity(
+        id = id,
+        text = json.optString("text"),
+        atEpochMs = json.optLong("at"),
+        section = json.optString("section"),
+    )
+}
+
+private fun DeskLocation.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("name", name)
+    .put("kind", kind.name)
+    .put("address", address)
+
+private fun locationFromJson(json: JSONObject): DeskLocation? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    val kind = enumOrNull<LocationKind>(json.optString("kind")) ?: LocationKind.SHOWROOM
+    return DeskLocation(
+        id = id,
+        name = json.optString("name"),
+        kind = kind,
+        address = json.optString("address"),
+    )
+}
+
+private fun DeskReview.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("customer", customer)
+    .put("text", text)
+    .put("at", atEpochMs)
+    .put("posted", posted)
+
+private fun reviewFromJson(json: JSONObject): DeskReview? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    return DeskReview(
+        id = id,
+        customer = json.optString("customer"),
+        text = json.optString("text"),
+        atEpochMs = json.optLong("at"),
+        posted = json.optBoolean("posted"),
+    )
+}
+
+private fun DeskCampaign.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("title", title)
+    .put("offer", offer)
+    .put("at", atEpochMs)
+
+private fun campaignFromJson(json: JSONObject): DeskCampaign? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    return DeskCampaign(
+        id = id,
+        title = json.optString("title"),
+        offer = json.optString("offer"),
+        atEpochMs = json.optLong("at"),
+    )
+}
+
+private fun DeskDealer.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("name", name)
+    .put("phone", phone)
+    .put("city", city)
+
+private fun dealerFromJson(json: JSONObject): DeskDealer? {
+    val id = json.optString("id")
+    if (id.isBlank()) return null
+    return DeskDealer(
+        id = id,
+        name = json.optString("name"),
+        phone = json.optString("phone"),
+        city = json.optString("city"),
     )
 }
 

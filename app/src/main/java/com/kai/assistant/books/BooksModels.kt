@@ -24,6 +24,12 @@ enum class OrderStatus(val label: String) {
     CANCELLED("Cancelled"),
 }
 
+enum class DriveStatus(val label: String) {
+    OUT("Out"),
+    INSTALLED("Installed"),
+    FAILED("Failed"),
+}
+
 data class FurnitureOrder(
     val id: String,
     val customer: String,
@@ -42,6 +48,9 @@ data class FurnitureOrder(
     val sketch: String = "",
     /** Reference photos copied onto this phone. Paths, not uploads. */
     val photos: List<String> = emptyList(),
+    /** Morning / afternoon / evening delivery window. */
+    val deliverSlot: String = "",
+    val driveStatus: DriveStatus? = null,
 )
 
 data class LabourEntry(
@@ -253,6 +262,111 @@ data class CataloguePiece(
     val price: Long,
     val cost: Long,
     val size: String,
+    val qty: Int = 0,
+    val onFloor: Boolean = false,
+    val atEpochMs: Long = 0L,
+    val warrantyMonths: Int = 0,
+)
+
+enum class OutboxKind(val label: String) {
+    LEAD("Lead"),
+    BILL("Bill"),
+    REMINDER("Reminder"),
+    VENDOR("Vendor"),
+    CAMPAIGN("Campaign"),
+    OTHER("Other"),
+}
+
+/** A WhatsApp the desk already opened. Read-only list; append only. */
+data class OutboxMessage(
+    val id: String,
+    val kind: OutboxKind = OutboxKind.OTHER,
+    val toName: String = "",
+    val toPhone: String = "",
+    val body: String = "",
+    val atEpochMs: Long,
+    val orderId: String = "",
+    val leadId: String = "",
+)
+
+enum class LeadStage(val label: String) {
+    NEW("New"),
+    FOLLOW_UP("Follow-up"),
+    QUOTED("Quoted"),
+    WON("Won"),
+    DORMANT("Dormant"),
+}
+
+data class DeskLead(
+    val id: String,
+    val customer: String = "",
+    val phone: String = "",
+    val liked: String = "",
+    val budget: Long = 0L,
+    val room: String = "",
+    val source: String = "",
+    val notes: String = "",
+    val stage: LeadStage = LeadStage.NEW,
+    val atEpochMs: Long,
+)
+
+data class DeskVisit(
+    val id: String,
+    val customer: String = "",
+    val phone: String = "",
+    val atEpochMs: Long,
+    val note: String = "",
+    val done: Boolean = false,
+)
+
+enum class LocationKind(val label: String) {
+    SHOWROOM("Showroom"),
+    GODOWN("Godown"),
+}
+
+data class DeskLocation(
+    val id: String,
+    val name: String,
+    val kind: LocationKind = LocationKind.SHOWROOM,
+    val address: String = "",
+)
+
+data class DeskActivity(
+    val id: String,
+    val text: String,
+    val atEpochMs: Long,
+    val section: String = "",
+)
+
+/** Showroom desk knobs. Not the same record as Shop settings. */
+data class DeskSettings(
+    val shopName: String = "",
+    val gstin: String = "",
+    val state: String = "",
+    val discountLimitPct: Int = 10,
+    val captureTarget: Int = 0,
+)
+
+data class DeskReview(
+    val id: String,
+    val customer: String = "",
+    val text: String = "",
+    val atEpochMs: Long,
+    val posted: Boolean = false,
+)
+
+data class DeskCampaign(
+    val id: String,
+    val title: String = "",
+    val offer: String = "",
+    val atEpochMs: Long,
+)
+
+data class DeskDealer(
+    val id: String,
+    val name: String,
+    val phone: String = "",
+    val city: String = "",
 )
 
 /** One piece-rate log. Marking a week paid is not done here and no money is sent. */
@@ -320,6 +434,15 @@ data class BooksSnapshot(
     val dues: List<MoneyDue> = emptyList(),
     val shop: ShopSettings = ShopSettings(),
     val workers: List<ShopWorker> = emptyList(),
+    val leads: List<DeskLead> = emptyList(),
+    val visits: List<DeskVisit> = emptyList(),
+    val outbox: List<OutboxMessage> = emptyList(),
+    val activity: List<DeskActivity> = emptyList(),
+    val locations: List<DeskLocation> = emptyList(),
+    val reviews: List<DeskReview> = emptyList(),
+    val campaigns: List<DeskCampaign> = emptyList(),
+    val dealers: List<DeskDealer> = emptyList(),
+    val desk: DeskSettings = DeskSettings(),
 )
 
 enum class SummaryFocus { ALL, OWED_TO_ME, I_OWE, SALES, CASH_TODAY, CASH_WEEK, CASH_MONTH }
@@ -530,7 +653,13 @@ sealed class BooksAction {
 
     data class DeleteOrder(val id: String) : BooksAction()
 
-    data class SetOrderDelivery(val id: String, val deliverEpochMs: Long?) : BooksAction()
+    data class SetOrderDelivery(
+        val id: String,
+        val deliverEpochMs: Long?,
+        val slot: String = "",
+    ) : BooksAction()
+
+    data class SetDriveStatus(val id: String, val status: DriveStatus?) : BooksAction()
 
     data class Summary(val focus: SummaryFocus) : BooksAction()
 
@@ -553,7 +682,111 @@ sealed class BooksAction {
         val price: Long,
         val cost: Long,
         val size: String,
+        val qty: Int = 0,
+        val onFloor: Boolean = false,
+        val warrantyMonths: Int = 0,
     ) : BooksAction()
+
+    data class UpdateCatalogue(
+        val id: String,
+        val name: String,
+        val category: String,
+        val price: Long,
+        val cost: Long,
+        val size: String,
+        val qty: Int = 0,
+        val onFloor: Boolean = false,
+        val warrantyMonths: Int = 0,
+    ) : BooksAction()
+
+    data class AdjustCatalogueQty(val id: String, val delta: Int) : BooksAction()
+
+    data class SetCatalogueOnFloor(val id: String, val onFloor: Boolean) : BooksAction()
+
+    data class MarkdownCatalogue(val id: String, val pct: Int = 15) : BooksAction()
+
+    data class LogOutbox(
+        val kind: OutboxKind,
+        val toName: String,
+        val toPhone: String,
+        val body: String,
+        val orderId: String = "",
+        val leadId: String = "",
+    ) : BooksAction()
+
+    data class SaveLead(
+        val customer: String,
+        val phone: String = "",
+        val liked: String = "",
+        val budget: Long = 0L,
+        val room: String = "",
+        val source: String = "",
+        val notes: String = "",
+        val id: String = "",
+    ) : BooksAction()
+
+    data class SetLeadStage(val id: String, val stage: LeadStage) : BooksAction()
+
+    data class DeleteLead(val id: String) : BooksAction()
+
+    data class SaveVisit(
+        val customer: String,
+        val phone: String = "",
+        val atEpochMs: Long,
+        val note: String = "",
+        val id: String = "",
+    ) : BooksAction()
+
+    data class CompleteVisit(val id: String) : BooksAction()
+
+    data class DeleteVisit(val id: String) : BooksAction()
+
+    data class SaveLocation(
+        val name: String,
+        val kind: LocationKind,
+        val address: String = "",
+        val id: String = "",
+    ) : BooksAction()
+
+    data class DeleteLocation(val id: String) : BooksAction()
+
+    data class LogActivity(val text: String, val section: String = "") : BooksAction()
+
+    data class DeskProfile(
+        val shopName: String,
+        val gstin: String,
+        val state: String,
+        val discountLimitPct: Int,
+        val captureTarget: Int,
+    ) : BooksAction()
+
+    data class SaveReview(
+        val customer: String,
+        val text: String,
+        val posted: Boolean = false,
+        val id: String = "",
+    ) : BooksAction()
+
+    data class MarkReviewPosted(val id: String) : BooksAction()
+
+    data class DeleteReview(val id: String) : BooksAction()
+
+    data class SaveCampaign(
+        val title: String,
+        val offer: String,
+        val id: String = "",
+    ) : BooksAction()
+
+    data class DeleteCampaign(val id: String) : BooksAction()
+
+    data class SaveDealer(
+        val name: String,
+        val phone: String = "",
+        val city: String = "",
+        val id: String = "",
+    ) : BooksAction()
+
+    data class DeleteDealer(val id: String) : BooksAction()
 
     data class PieceWork(
         val worker: String,

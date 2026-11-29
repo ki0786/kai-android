@@ -48,6 +48,14 @@ class BooksStore internal constructor(
         pieces = snapshot.pieces.takeLast(MAX_EACH),
         dues = snapshot.dues.takeLast(MAX_EACH),
         workers = snapshot.workers.takeLast(MAX_EACH),
+        leads = snapshot.leads.takeLast(MAX_EACH),
+        visits = snapshot.visits.takeLast(MAX_EACH),
+        outbox = snapshot.outbox.takeLast(MAX_EACH),
+        activity = snapshot.activity.takeLast(MAX_ACTIVITY),
+        locations = snapshot.locations.takeLast(MAX_EACH),
+        reviews = snapshot.reviews.takeLast(MAX_EACH),
+        campaigns = snapshot.campaigns.takeLast(MAX_EACH),
+        dealers = snapshot.dealers.takeLast(MAX_EACH),
     )
 
     private fun save(snapshot: BooksSnapshot) {
@@ -70,6 +78,7 @@ class BooksStore internal constructor(
 
     companion object {
         private const val MAX_EACH = 1000
+        private const val MAX_ACTIVITY = 200
         private const val FILE_NAME = "kai_books.json"
 
         @Volatile private var instance: BooksStore? = null

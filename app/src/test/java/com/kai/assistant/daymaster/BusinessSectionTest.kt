@@ -51,6 +51,7 @@ class BusinessSectionTest {
                 BusinessPage.Tasks,
                 BusinessPage.Contacts,
                 BusinessPage.Catalogue,
+                BusinessPage.Desk,
                 BusinessPage.Gst,
                 BusinessPage.MoneyDue,
                 BusinessPage.ShopSettings,
