@@ -102,6 +102,35 @@ object EnquiryStatusNotifier {
         runCatching { NotificationManagerCompat.from(context).notify(id, notification) }
     }
 
+    /** Opens Day Master Money due — not the enquiry inbox. Does not send money. */
+    fun alertMoneyDue(
+        context: Context,
+        title: String,
+        body: String,
+        chatKey: String,
+    ) {
+        ensureChannels(context)
+        val id = (chatKey.hashCode() and 0x7fffffff) % 50_000 + 10_000
+        val open = PendingIntent.getActivity(
+            context,
+            id,
+            Intent(context, MainActivity::class.java).putExtra(EXTRA_OPEN_MONEY_DUE, true),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = body.trim().take(180)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title.ifBlank { "Money due" })
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body.trim()))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(id, notification) }
+    }
+
     fun followUpDue(context: Context, enquiry: Enquiry) {
         ensureChannels(context)
         val id = FOLLOW_UP_BASE + (enquiry.chatKey.hashCode() and 0xff)
@@ -130,4 +159,5 @@ object EnquiryStatusNotifier {
     }
 
     const val EXTRA_OPEN_INBOX = "open_enquiry_inbox"
+    const val EXTRA_OPEN_MONEY_DUE = "open_money_due"
 }

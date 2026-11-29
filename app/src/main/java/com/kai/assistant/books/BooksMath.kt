@@ -69,12 +69,100 @@ fun formatRupees(amount: Long): String {
     return if (amount < 0) "-₹$grouped" else "₹$grouped"
 }
 
+/**
+ * Printable / shareable GST bill text for a saved order. Null when no matching order exists.
+ * Does not file a return and does not save a new row.
+ */
+fun gstBillText(snapshot: BooksSnapshot, customer: String, item: String): String? {
+    val who = titleParty(customer)
+    val piece = titleParty(item)
+    if (who.isBlank() || piece.isBlank()) return null
+    val order = snapshot.orders.lastOrNull {
+        it.status != OrderStatus.QUOTE &&
+            it.status != OrderStatus.CANCELLED &&
+            namesMatch(it.customer, who) &&
+            namesMatch(it.item, piece)
+    } ?: return null
+    val (taxable, cgst, sgst) = gstInclusiveSplit(order.amount)
+    val hsn = furnitureHsn(order.item)
+    val gstin = snapshot.shop.gstin.trim()
+    val gstinLine = if (gstin.isBlank()) "" else " GSTIN $gstin."
+    return "${order.customer}'s ${order.item} is ${formatRupees(order.amount)}, inclusive of 18% GST. " +
+        "Taxable ${formatRupees(taxable)}, CGST ${formatRupees(cgst)}, SGST ${formatRupees(sgst)}, HSN $hsn.$gstinLine " +
+        "I did not file a return."
+}
+
+/** Share text for this week's piece-rate earnings. Nothing is saved and no money is sent. */
+fun wageWeekShareText(snapshot: BooksSnapshot, nowMs: Long, zone: ZoneId): String {
+    val week = pieceRateWeek(snapshot.pieces, nowMs, zone)
+    if (week.isEmpty()) return "No piece-rate earnings this week."
+    val lines = week.joinToString("\n") { "${it.worker}: ${it.pieces} pieces, ${formatRupees(it.pay)}" }
+    val top = week.first()
+    return "This week's piece-rate earnings\n$lines\nTop: ${top.worker}. No money was sent."
+}
+
+/**
+ * 18% GST already inside [amount]. Taxable + CGST + SGST equals [amount].
+ * CGST and SGST are each 9%, and they differ by at most one rupee so the total still matches.
+ */
+fun gstInclusiveSplit(amount: Long): Triple<Long, Long, Long> {
+    if (amount <= 0) return Triple(0, 0, 0)
+    val taxable = (amount * 100 + 59) / 118
+    val gst = amount - taxable
+    val cgst = gst / 2
+    return Triple(taxable, cgst, gst - cgst)
+}
+
+/** Seats use HSN 9401. Other furniture uses 9403. */
+fun furnitureHsn(item: String): String {
+    val seat = Regex("""\b(sofas?|chairs?|seats?|settees?|recliners?|diwans?)\b""", RegexOption.IGNORE_CASE)
+    return if (seat.containsMatchIn(item)) "9401" else "9403"
+}
+
 fun formatQty(qty: Double): String =
     if (qty % 1.0 == 0.0) qty.toLong().toString() else qty.toString()
 
 fun formatDueDate(epochMs: Long, zone: ZoneId): String {
     val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
     return date.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))
+}
+
+fun sentenceCase(raw: String): String {
+    val cleaned = raw.trim().replace(Regex("""\s+"""), " ")
+    if (cleaned.isEmpty()) return cleaned
+    return cleaned.replaceFirstChar { char ->
+        if (char.isLowerCase()) char.titlecase(Locale.ENGLISH) else char.toString()
+    }
+}
+
+/** "5" with no am/pm picks the next 5:00 or 5:00 p.m., whichever comes first. */
+fun nextClockMillis(now: ZonedDateTime, hour: Int, minute: Int, meridiem: String?): Long {
+    val hours = when {
+        !meridiem.isNullOrBlank() -> listOf(clockHour24(hour, meridiem))
+        hour == 0 || hour > 12 -> listOf(hour.coerceIn(0, 23))
+        hour == 12 -> listOf(12)
+        else -> listOf(hour, hour + 12)
+    }
+    return hours.minOf { clockHour ->
+        var whenAt = now.withHour(clockHour).withMinute(minute).withSecond(0).withNano(0)
+        if (!whenAt.isAfter(now)) whenAt = whenAt.plusDays(1)
+        whenAt.toInstant().toEpochMilli()
+    }
+}
+
+fun clockLabel(epochMs: Long, zone: ZoneId): String {
+    val time = Instant.ofEpochMilli(epochMs).atZone(zone)
+    val hour24 = time.hour
+    val h12 = hour24 % 12
+    val hourLabel = if (h12 == 0) 12 else h12
+    val meridiem = if (hour24 < 12) "a.m." else "p.m."
+    return "$hourLabel:${"%02d".format(time.minute)} $meridiem"
+}
+
+private fun clockHour24(hour: Int, meridiem: String): Int = when {
+    meridiem.equals("am", ignoreCase = true) && hour == 12 -> 0
+    meridiem.equals("pm", ignoreCase = true) && hour in 1..11 -> hour + 12
+    else -> hour.coerceIn(0, 23)
 }
 
 fun dueOnDayOfMonth(day: Int, now: ZonedDateTime): Long? {
@@ -156,15 +244,17 @@ fun owedToOwner(snapshot: BooksSnapshot): Long {
         .filter { it.status != OrderStatus.CANCELLED && it.status != OrderStatus.PAID && it.status != OrderStatus.QUOTE }
         .sumOf { orderBalance(it.amount, it.advance) }
     val fromPeople = snapshot.receivables.filter { !it.settled }.sumOf { it.amount }
-    return fromOrders + fromPeople
+    val fromSales = snapshot.sales.filter { !it.paid }.sumOf { it.amount }
+    return fromOrders + fromPeople + fromSales
 }
 
 fun ownerOwes(snapshot: BooksSnapshot): Long {
     val vendors = snapshot.vendorDues.filter { !it.paid }.sumOf { it.amount }
+    val moneyDue = snapshot.dues.filter { !it.paid }.sumOf { it.amount }
     val bills = snapshot.bills.filter { !it.paid }.sumOf { it.amount }
     val labour = snapshot.labour.filter { !it.paid }.sumOf { it.amount }
     val debts = snapshot.debts.sumOf { it.balance.coerceAtLeast(0) }
-    return vendors + bills + labour + debts
+    return vendors + moneyDue + bills + labour + debts
 }
 
 fun monthSales(orders: List<FurnitureOrder>, nowEpochMs: Long, zone: ZoneId): Long {
@@ -303,6 +393,25 @@ private fun totalsBetween(
         }
     }
     return CashTotals(moneyIn, moneyOut)
+}
+
+data class PieceWeekTotal(val worker: String, val pieces: Int, val pay: Long)
+
+/** This week's piece-rate totals, highest pay first. Reads logs only. */
+fun pieceRateWeek(logs: List<PieceLog>, nowMs: Long, zone: ZoneId): List<PieceWeekTotal> {
+    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    val start = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val end = start.plusDays(7)
+    return logs.filter { inDates(it.atEpochMs, start, end, zone) }
+        .groupBy { it.worker }
+        .map { (worker, rows) ->
+            PieceWeekTotal(
+                worker = worker,
+                pieces = rows.sumOf { it.count },
+                pay = rows.sumOf { it.count.toLong() * it.rate },
+            )
+        }
+        .sortedByDescending { it.pay }
 }
 
 private fun inDates(epochMs: Long, start: LocalDate, end: LocalDate, zone: ZoneId): Boolean {

@@ -31,6 +31,7 @@ class LocalIntentRouter {
         matchAlarm(numeric)?.let { return it }
         matchScreenshot(text)?.let { return it }
         matchReminderEdit(text)?.let { return it }
+        matchShopTask(text)?.let { return it }
         matchReminder(numeric)?.let { return it }
         matchScreen(text)?.let { return it }
         matchPhoto(text)?.let { return it }
@@ -359,6 +360,16 @@ class LocalIntentRouter {
             CalendarRequest.Briefing -> "Daily briefing"
         }
         return local(command, label)
+    }
+
+    /**
+     * A shop task such as "remind me at 5 to call the carpenter" is saved in the books file.
+     * Other "remind me" lines stay phone reminders, including "remind me at 5 to call mom".
+     */
+    private fun matchShopTask(text: String): LocalMatch? {
+        val action = BooksUtterance.parse(text) ?: return null
+        if (action !is BooksAction.ShopTask) return null
+        return local(LocalCommand.Books(action), "Updating the books")
     }
 
     private fun matchBooks(text: String): LocalMatch? {

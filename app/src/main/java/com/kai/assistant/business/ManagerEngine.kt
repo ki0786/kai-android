@@ -2,7 +2,9 @@ package com.kai.assistant.business
 
 import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksSnapshot
+import com.kai.assistant.books.DueParty
 import com.kai.assistant.books.formatRupees
+import com.kai.assistant.books.namesMatch
 import com.kai.assistant.books.payableRupees
 import com.kai.assistant.books.recordedAdvanceRupees
 
@@ -23,6 +25,8 @@ sealed class ManagerAction {
         val chatKey: String,
         val title: String,
         val body: String,
+        /** Material requests saved even when nobody is messaged. */
+        val records: List<BooksAction> = emptyList(),
     ) : ManagerAction()
 
     data class SendOrders(
@@ -31,6 +35,8 @@ sealed class ManagerAction {
         val orders: List<OutboundOrder>,
         /** Materials that were not ordered, so the owner can see them. */
         val skipped: String,
+        /** Requests saved for lines that had no supplier to message. */
+        val held: List<BooksAction.PurchaseOrder> = emptyList(),
     ) : ManagerAction()
 
     /** Tell the owner what to pay. This never sends a WhatsApp message or a payment. */
@@ -42,6 +48,8 @@ sealed class ManagerAction {
         val payableRupees: Long,
         val notice: String,
         val record: BooksAction.SupplierBill,
+        /** Saved as money due. Marking it paid is a separate action, and no money is sent. */
+        val due: BooksAction.MoneyOwed,
     ) : ManagerAction()
 }
 
@@ -106,7 +114,7 @@ class ManagerEngine(
                 body = "No material list in this labour message, so nobody was messaged.\n\n${decision.text}",
             )
         }
-        val matches = SupplierMatch.match(lines, books().materials, tags.all())
+        val matches = SupplierMatch.match(lines, books().materials, tags.all(), books().contacts)
         val skipped = matches.mapNotNull { match ->
             when (match) {
                 is MaterialMatch.UnknownMaterial -> "${match.line.name} is not in raw-material stock"
@@ -120,6 +128,7 @@ class ManagerEngine(
                 chatKey = decision.chatKey,
                 title = decision.customerName,
                 body = "I did not message anyone.\n" + skipped.joinToString("\n"),
+                records = requestRecords(decision.customerName, matches),
             )
         }
         val nowMs = clock()
@@ -129,6 +138,7 @@ class ManagerEngine(
                 chatKey = decision.chatKey,
                 title = decision.customerName,
                 body = "${rate.reason}. I did not message a supplier.",
+                records = requestRecords(decision.customerName, matches),
             )
         }
         val orders = ready.groupBy { it.supplier.chatKey }.mapNotNull { (_, group) ->
@@ -158,6 +168,7 @@ class ManagerEngine(
                 chatKey = decision.chatKey,
                 title = decision.customerName,
                 body = "I did not message anyone.\n" + skipped.joinToString("\n"),
+                records = requestRecords(decision.customerName, matches),
             )
         }
         return ManagerAction.SendOrders(
@@ -165,6 +176,10 @@ class ManagerEngine(
             labourName = decision.customerName,
             orders = orders,
             skipped = skipped.joinToString("\n"),
+            held = requestRecords(
+                decision.customerName,
+                matches.filter { it !is MaterialMatch.Ready },
+            ),
         )
     }
 
@@ -179,15 +194,53 @@ class ManagerEngine(
             )
         val advance = recordedAdvanceRupees(books(), decision.customerName)
         val payable = payableRupees(bill, advance)
+        val order = books().purchaseOrders.lastOrNull { namesMatch(it.supplier, decision.customerName) }?.lines.orEmpty()
         return ManagerAction.NotifyPayable(
             chatKey = decision.chatKey,
             supplierName = decision.customerName,
             billRupees = bill,
             advanceRupees = advance,
             payableRupees = payable,
-            notice = payableNotice(decision.customerName, bill, advance, payable),
+            notice = payableNotice(decision.customerName, bill, advance, payable, order),
             record = BooksAction.SupplierBill(decision.customerName, bill),
+            due = BooksAction.MoneyOwed(
+                party = decision.customerName,
+                who = DueParty.SUPPLIER,
+                amount = bill,
+                dueEpochMs = null,
+                order = order,
+                linkOpenRequest = true,
+            ),
         )
+    }
+
+    private fun materialRequest(
+        requestedBy: String,
+        lines: List<MaterialLine>,
+        supplier: String,
+    ): BooksAction.PurchaseOrder = BooksAction.PurchaseOrder(
+        supplier = supplier,
+        requestedBy = requestedBy,
+        lines = MaterialRequestParser.describe(lines),
+    )
+
+    /** One saved request per supplier. A blank supplier is left blank so nobody is invented. */
+    private fun requestRecords(
+        requestedBy: String,
+        matches: List<MaterialMatch>,
+    ): List<BooksAction.PurchaseOrder> {
+        val named = matches.filterIsInstance<MaterialMatch.UnknownSupplier>().groupBy { it.supplierName }
+        val ready = matches.filterIsInstance<MaterialMatch.Ready>().groupBy { it.supplier.displayName }
+        val unknown = matches.filterIsInstance<MaterialMatch.UnknownMaterial>().map { it.line }
+        return named.map { (supplier, group) ->
+            materialRequest(requestedBy, group.map { it.line }, supplier)
+        } + ready.map { (supplier, group) ->
+            materialRequest(requestedBy, group.map { it.line }, supplier)
+        } + if (unknown.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(materialRequest(requestedBy, unknown, supplier = ""))
+        }
     }
 
     private fun refreshSeen(tag: PartyTag, decision: FilterDecision.Process): PartyTag {
@@ -240,12 +293,14 @@ class ManagerEngine(
     }
 }
 
-fun payableNotice(supplier: String, bill: Long, advance: Long, payable: Long): String {
+fun payableNotice(supplier: String, bill: Long, advance: Long, payable: Long, order: String = ""): String {
     val advanceLine = if (advance > 0) {
         "Advance already in the books: ${formatRupees(advance)}. "
     } else {
         "No advance is recorded for $supplier. "
     }
-    return "Bill from $supplier is ${formatRupees(bill)}. $advanceLine" +
-        "Pay ${formatRupees(payable)}. I did not pay, and I did not send UPI or a payment message."
+    val orderLine = if (order.isBlank()) "" else "Material order: $order. "
+    return "Money due. Bill from $supplier is ${formatRupees(bill)}. $orderLine$advanceLine" +
+        "Pay ${formatRupees(payable)}. I did not pay, and I did not send UPI or a payment message. " +
+        "Marking it paid is separate."
 }

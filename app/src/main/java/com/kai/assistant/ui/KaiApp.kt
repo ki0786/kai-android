@@ -8,6 +8,7 @@ import androidx.navigation.compose.rememberNavController
 import com.kai.assistant.data.SettingsRepository
 import com.kai.assistant.ui.books.BooksScreen
 import com.kai.assistant.ui.business.BusinessInfoScreen
+import com.kai.assistant.ui.daymaster.BusinessScreen
 import com.kai.assistant.ui.business.EnquiryInboxScreen
 import com.kai.assistant.ui.chat.TextChatScreen
 import com.kai.assistant.ui.home.HomeScreen
@@ -19,6 +20,7 @@ import com.kai.assistant.ui.voice.VoiceSessionScreen
 fun KaiApp(
     settingsRepository: SettingsRepository,
     openEnquiryInbox: Boolean = false,
+    openMoneyDue: Boolean = false,
     voiceLaunchToken: Long = 0L,
 ) {
     val navController = rememberNavController()
@@ -26,6 +28,14 @@ fun KaiApp(
     LaunchedEffect(openEnquiryInbox) {
         if (openEnquiryInbox) {
             navController.navigate(KaiDestination.EnquiryInbox.route) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    LaunchedEffect(openMoneyDue) {
+        if (openMoneyDue) {
+            navController.navigate(KaiDestination.Business.route) {
                 launchSingleTop = true
             }
         }
@@ -51,6 +61,7 @@ fun KaiApp(
                 onOpenSettings = { navController.navigate(KaiDestination.Settings.route) },
                 onOpenEnquiryInbox = { navController.navigate(KaiDestination.EnquiryInbox.route) },
                 onOpenBooks = { navController.navigate(KaiDestination.Books.route) },
+                onOpenBusiness = { navController.navigate(KaiDestination.Business.route) },
             )
         }
         composable(KaiDestination.Voice.route) {
@@ -93,6 +104,12 @@ fun KaiApp(
         }
         composable(KaiDestination.Books.route) {
             BooksScreen(onBack = { navController.popBackStack() })
+        }
+        composable(KaiDestination.Business.route) {
+            BusinessScreen(
+                onBack = { navController.popBackStack() },
+                openMoneyDue = openMoneyDue,
+            )
         }
     }
 }

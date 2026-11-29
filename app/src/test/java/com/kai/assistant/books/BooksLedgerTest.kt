@@ -86,14 +86,14 @@ class BooksLedgerTest {
     fun payingASupplierReducesTheOpenDueAndDoesNotClearADifferentOne() {
         var books = apply("i owe the wood supplier 15000").snapshot
         books = engine.apply(books, BooksUtterance.parse("I paid 5000 to the wood supplier")!!, nowMs).snapshot
-        val due = books.vendorDues.single()
+        val due = books.dues.single()
         assertEquals(10_000, due.amount)
         assertFalse(due.paid)
         assertEquals(5_000, books.money.single().amount)
         assertEquals(MoneyDirection.OUT, books.money.single().direction)
         assertEquals(10_000, ownerOwes(books))
         val cleared = engine.apply(books, BooksUtterance.parse("I paid 10000 to the wood supplier")!!, nowMs).snapshot
-        assertTrue(cleared.vendorDues.single().paid)
+        assertTrue(cleared.dues.single().paid)
         assertEquals(0, ownerOwes(cleared))
     }
 

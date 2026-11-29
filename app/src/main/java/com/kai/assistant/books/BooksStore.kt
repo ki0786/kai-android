@@ -36,6 +36,26 @@ class BooksStore internal constructor(
         bills = snapshot.bills.takeLast(MAX_EACH),
         purchaseOrders = snapshot.purchaseOrders.takeLast(MAX_EACH),
         supplierBills = snapshot.supplierBills.takeLast(MAX_EACH),
+        walkIns = snapshot.walkIns.takeLast(MAX_EACH),
+        sales = snapshot.sales.takeLast(MAX_EACH),
+        complaints = snapshot.complaints.takeLast(MAX_EACH),
+        tasks = snapshot.tasks.takeLast(MAX_EACH),
+        contacts = snapshot.contacts.takeLast(MAX_EACH),
+        production = snapshot.production.takeLast(MAX_EACH),
+        attendance = snapshot.attendance.takeLast(MAX_EACH),
+        wages = snapshot.wages.takeLast(MAX_EACH),
+        catalogue = snapshot.catalogue.takeLast(MAX_EACH),
+        pieces = snapshot.pieces.takeLast(MAX_EACH),
+        dues = snapshot.dues.takeLast(MAX_EACH),
+        workers = snapshot.workers.takeLast(MAX_EACH),
+        leads = snapshot.leads.takeLast(MAX_EACH),
+        visits = snapshot.visits.takeLast(MAX_EACH),
+        outbox = snapshot.outbox.takeLast(MAX_EACH),
+        activity = snapshot.activity.takeLast(MAX_ACTIVITY),
+        locations = snapshot.locations.takeLast(MAX_EACH),
+        reviews = snapshot.reviews.takeLast(MAX_EACH),
+        campaigns = snapshot.campaigns.takeLast(MAX_EACH),
+        dealers = snapshot.dealers.takeLast(MAX_EACH),
     )
 
     private fun save(snapshot: BooksSnapshot) {
@@ -58,6 +78,7 @@ class BooksStore internal constructor(
 
     companion object {
         private const val MAX_EACH = 1000
+        private const val MAX_ACTIVITY = 200
         private const val FILE_NAME = "kai_books.json"
 
         @Volatile private var instance: BooksStore? = null

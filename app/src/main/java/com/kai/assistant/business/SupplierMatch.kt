@@ -1,6 +1,8 @@
 package com.kai.assistant.business
 
 import com.kai.assistant.books.MaterialStock
+import com.kai.assistant.books.TradeContact
+import com.kai.assistant.books.TradeRole
 import com.kai.assistant.books.namesMatch
 import com.kai.assistant.books.normalizeParty
 
@@ -27,23 +29,31 @@ object SupplierMatch {
         lines: List<MaterialLine>,
         stock: List<MaterialStock>,
         suppliers: List<PartyTag>,
-    ): List<MaterialMatch> = lines.map { line -> matchOne(line, stock, suppliers) }
+        contacts: List<TradeContact> = emptyList(),
+    ): List<MaterialMatch> = lines.map { line -> matchOne(line, stock, suppliers, contacts) }
 
     fun matchOne(
         line: MaterialLine,
         stock: List<MaterialStock>,
         suppliers: List<PartyTag>,
+        contacts: List<TradeContact> = emptyList(),
     ): MaterialMatch {
         val item = bestStock(line, stock)
-            ?: return MaterialMatch.UnknownMaterial(line)
-        if (item.supplier.isBlank()) {
-            return MaterialMatch.UnknownSupplier(line, "", "no supplier is saved on ${item.item}")
+        val contact = if (item != null && item.supplier.isNotBlank()) {
+            null
+        } else {
+            contacts.firstOrNull { it.role == TradeRole.SUPPLIER && namesMatch(it.product, line.name) }
         }
-        val tag = bestSupplier(item.supplier, suppliers)
+        if (item == null && contact == null) return MaterialMatch.UnknownMaterial(line)
+        val supplierName = item?.supplier?.takeIf { it.isNotBlank() } ?: contact?.name.orEmpty()
+        if (supplierName.isBlank()) {
+            return MaterialMatch.UnknownSupplier(line, "", "no supplier is saved on ${item?.item ?: line.name}")
+        }
+        val tag = bestSupplier(supplierName, suppliers)
             ?: return MaterialMatch.UnknownSupplier(
                 line,
-                item.supplier,
-                "${item.supplier} is not a tagged Supplier",
+                supplierName,
+                "$supplierName is not a tagged Supplier",
             )
         val digits = whatsAppDigits(tag.chatKey)
             ?: return MaterialMatch.UnknownSupplier(
@@ -51,7 +61,8 @@ object SupplierMatch {
                 tag.displayName,
                 "${tag.displayName} is tagged, but that chat has no WhatsApp number",
             )
-        return MaterialMatch.Ready(line, item, tag, digits)
+        val stockRow = item ?: MaterialStock("", line.name, 0.0, line.unit, supplierName, 0.0)
+        return MaterialMatch.Ready(line, stockRow, tag, digits)
     }
 
     fun bestStock(line: MaterialLine, stock: List<MaterialStock>): MaterialStock? {

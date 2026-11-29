@@ -134,12 +134,22 @@ class WhatsAppBusinessNotificationListenerService : NotificationListenerService(
     private fun handleManager(facts: NotificationFacts) {
         when (val action = manager.handle(facts)) {
             ManagerAction.Skip -> Unit
-            is ManagerAction.Alert -> alert(action.title, action.body, action.chatKey)
+            is ManagerAction.Alert -> {
+                action.records.forEach { BooksStore.get(this).apply(it) }
+                alert(action.title, action.body, action.chatKey)
+            }
             is ManagerAction.NotifyPayable -> {
-                BooksStore.get(this).apply(action.record)
-                alert(action.supplierName, action.notice, action.chatKey)
+                BooksStore.get(this).apply(action.due)
+                EnquiryStatusNotifier.alertMoneyDue(
+                    this,
+                    title = "Money due: ${action.supplierName}",
+                    body = action.notice,
+                    chatKey = action.chatKey,
+                )
             }
             is ManagerAction.SendOrders -> {
+                action.orders.forEach { BooksStore.get(this).apply(it.record) }
+                action.held.forEach { BooksStore.get(this).apply(it) }
                 action.orders.forEach { order -> sendOrder(order) }
                 if (action.skipped.isNotBlank()) {
                     alert(action.labourName, "Not ordered:\n${action.skipped}", action.chatKey)
@@ -172,13 +182,12 @@ class WhatsAppBusinessNotificationListenerService : NotificationListenerService(
         if (!sent) {
             alert(
                 order.supplierName,
-                "Could not send the order to ${order.supplierName} on WhatsApp Business. " +
-                    "Turn on KAI under Accessibility if Send was not tapped. Nothing was recorded as sent.",
+                "The material request is saved. Could not send the order to ${order.supplierName} on WhatsApp Business. " +
+                    "Turn on KAI under Accessibility if Send was not tapped.",
                 order.supplierChatKey,
             )
             return
         }
-        BooksStore.get(this).apply(order.record)
     }
 
     private fun alert(title: String, body: String, chatKey: String) {
