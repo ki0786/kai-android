@@ -4,8 +4,20 @@
     <string name="home_tagline">Your voice-first Android assistant</string>
     <string name="cta_voice">Start voice session</string>
     <string name="cta_chat">Open text chat</string>
+    <string name="cta_enquiry_inbox">Enquiry inbox</string>
+    <string name="cta_books">Business books</string>
+    <string name="cta_business">Business</string>
+    <string name="cta_ultimate_hub">Ultimate Hub</string>
+    <string name="enquiry_listener_label">KAI WhatsApp Business enquiries</string>
+    <string name="driving_listener_label">KAI Driving Mode</string>
+    <string name="driving_fgs_reason">Keeps Driving Mode active so urgent calls and messages can be screened while you drive</string>
     <string name="mic_idle">Mic off</string>
     <string name="mic_listening">Listening</string>
     <string name="mic_processing">Processing</string>
-    <string name="privacy_no_background">KAI does not record in the background.</string>
+    <string name="privacy_no_background">Background Hey KAI is off. Say Hey KAI on the voice screen, or turn it on below.</string>
+    <string name="wake_background_limit">On this screen, Hey KAI listens while the screen is open. The microphone stays visible.</string>
+    <string name="wake_background_on">Background Hey KAI is on. This screen listens for the command. Audio stays on this phone.</string>
+    <string name="hey_kai_toggle">Background Hey KAI</string>
+    <string name="whatsapp_send_accessibility_description">After you ask KAI to send a WhatsApp message, this taps WhatsApp\'s Send button once. It does not read other apps or tap anything else.</string>
+    <string name="screen_reader_accessibility_description">When you ask what is on your screen, KAI reads the visible text and controls once. It does not tap anything and does not send the screen to a server.</string>
 </resources>

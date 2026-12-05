@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
@@ -39,18 +41,28 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kai.assistant.R
+import com.kai.assistant.data.SettingsRepository
 import com.kai.assistant.ui.components.MicStatus
 import com.kai.assistant.ui.components.MicStatusChip
+import com.kai.assistant.voice.wake.WakePresence
+import com.kai.assistant.voice.wake.WakeRuntime
 import kotlin.math.sin
 
 @Composable
 fun HomeScreen(
+    settingsRepository: SettingsRepository,
     onStartVoice: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenEnquiryInbox: () -> Unit = {},
+    onOpenBooks: () -> Unit = {},
+    onOpenBusiness: () -> Unit = {},
+    onOpenUltimateHub: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
+    val presence by WakeRuntime.presence.collectAsStateWithLifecycle()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -68,12 +80,13 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 MicStatusChip(
-                    status = MicStatus.Off,
+                    status = presence.asMicStatus(),
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
                 IconButton(
@@ -87,7 +100,7 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(0.35f))
+            Spacer(modifier = Modifier.height(28.dp))
 
             Text(
                 text = stringResource(R.string.app_name),
@@ -106,14 +119,9 @@ fun HomeScreen(
             AnimatedOrbPlaceholder()
             Spacer(modifier = Modifier.height(28.dp))
 
-            Text(
-                text = stringResource(R.string.privacy_no_background),
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+            BackgroundHeyKaiControl(settingsRepository = settingsRepository)
 
-            Spacer(modifier = Modifier.weight(0.45f))
+            Spacer(modifier = Modifier.height(28.dp))
 
             Button(
                 onClick = onStartVoice,
@@ -134,9 +142,56 @@ fun HomeScreen(
             ) {
                 Text(stringResource(R.string.cta_chat))
             }
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onOpenEnquiryInbox,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(stringResource(R.string.cta_enquiry_inbox))
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onOpenBusiness,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(stringResource(R.string.cta_business))
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onOpenBooks,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(stringResource(R.string.cta_books))
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onOpenUltimateHub,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(stringResource(R.string.cta_ultimate_hub))
+            }
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
+}
+
+private fun WakePresence.asMicStatus(): MicStatus = when (this) {
+    WakePresence.Off -> MicStatus.Off
+    WakePresence.Standby -> MicStatus.Standby
+    WakePresence.Listening -> MicStatus.Listening
+    WakePresence.Paused -> MicStatus.Paused
 }
 
 @Composable

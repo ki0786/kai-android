@@ -1,0 +1,27 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+httpx>=0.27,<1
+python-dotenv>=1,<2
+watchdog>=4,<7
+qrcode>=7,<9
+psutil>=6,<8
+python-multipart>=0.0.18,<1
+mss>=9,<11
+pyautogui>=0.9.54,<1
+
+Pillow>=13.0.0,<14
+pyperclip>=1.9,<2
+pypdf>=5,<7
+# Optional: pip install "openpyxl>=3.1,<4" for XLSX indexing/export (otherwise CSV fallback)
+# Optional: pip install "reportlab>=4,<5" for PDF export (otherwise print-ready HTML)
+# Optional: pip install "mcp>=2,<3" for MCP Hub (MCP v2 Python SDK)
+playwright>=1.49,<2
+pystray>=0.19,<1
+# Optional Upgrade 7: pip install "trafilatura>=1.12,<3" for article extraction
+# Optional Upgrade 7: pip install "pandas>=2,<4" "matplotlib>=3.8,<4" for independent workflows.
+# The analyst uses Decimal aggregation; pandas and matplotlib are optional accelerators/renderers.
+
+# Strict safe YAML parsing for skill frontmatter
+PyYAML>=6,<7
+# Authenticated sealed credentials; Argon2id when supported, PBKDF2 otherwise.
+cryptography>=42,<52

@@ -66,6 +66,9 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        jniLibs {
+            pickFirsts += setOf("lib/**/libc++_shared.so")
+        }
     }
 }
 
@@ -90,11 +93,19 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Bundled on-device models. The photo is not uploaded to use these.
+    implementation("com.google.mlkit:image-labeling:17.0.9")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    // On-device "Hey KAI" keyword spotting. The AAR is native code; audio is not uploaded.
+    implementation("com.github.k2-fsa:sherpa-onnx:v1.12.18")
+    implementation("org.apache.commons:commons-compress:1.27.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for JVM unit tests (android.jar stubs throw "not mocked").
+    testImplementation("org.json:json:20240303")
 }

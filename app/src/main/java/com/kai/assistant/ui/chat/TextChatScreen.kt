@@ -1,5 +1,12 @@
 package com.kai.assistant.ui.chat
 
+import android.Manifest
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +47,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.style.TextDecoration
 // Required: capital-M Modifier class (not the modifier package).
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +63,12 @@ import com.kai.assistant.assistant.TurnOutcome
 import com.kai.assistant.data.ChatMessage
 import com.kai.assistant.data.MessageRole
 import com.kai.assistant.data.SessionMessageStore
+import com.kai.assistant.tools.AccessibilityTarget
 import com.kai.assistant.tools.LocalMatch
+import com.kai.assistant.tools.ScreenReaderAccess
+import com.kai.assistant.tools.ScreenshotCaptureService
+import com.kai.assistant.tools.WhatsAppSendAccess
+import com.kai.assistant.tools.staysOnDevice
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,15 +83,189 @@ fun TextChatScreen(
     var draft by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<LocalMatch?>(null) }
+    var contactsRequest by remember { mutableStateOf<Pair<Long, LocalMatch>?>(null) }
+    var callRequest by remember { mutableStateOf<Pair<Long, LocalMatch>?>(null) }
+    var accessRequest by remember { mutableStateOf(0L) }
+    var accessTarget by remember { mutableStateOf(AccessibilityTarget.WhatsAppSend) }
+    var notificationRequest by remember { mutableStateOf<Pair<Long, LocalMatch>?>(null) }
+    var calendarRequest by remember { mutableStateOf<Pair<Long, LocalMatch>?>(null) }
+    var screenshotRequest by remember { mutableStateOf(0L) }
+    var photoRequest by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    fun applyCallOutcome(outcome: TurnOutcome?) {
+        when (outcome) {
+            is TurnOutcome.NeedsConfirmation -> pending = outcome.match
+            is TurnOutcome.NeedsContactsPermission -> {
+                contactsRequest = System.nanoTime() to outcome.pending
+            }
+            is TurnOutcome.NeedsCallPermission -> {
+                callRequest = System.nanoTime() to outcome.pending
+            }
+            is TurnOutcome.NeedsAccessibilitySettings -> {
+                accessTarget = outcome.target
+                accessRequest = System.nanoTime()
+            }
+            is TurnOutcome.NeedsNotificationPermission -> {
+                notificationRequest = System.nanoTime() to outcome.pending
+            }
+            is TurnOutcome.NeedsCalendarPermission -> {
+                calendarRequest = System.nanoTime() to outcome.pending
+            }
+            is TurnOutcome.NeedsScreenshotConsent -> {
+                screenshotRequest = System.nanoTime()
+            }
+            is TurnOutcome.NeedsPhoto -> {
+                photoRequest = System.nanoTime() to outcome.useBackend
+            }
+            else -> Unit
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val match = contactsRequest?.second ?: return@rememberLauncherForActivityResult
+        contactsRequest = null
+        sending = true
+        scope.launch {
+            val outcome = if (granted) {
+                processor.continueCall(match)
+            } else {
+                processor.noteContactsPermissionDenied(match.command)
+                null
+            }
+            applyCallOutcome(outcome)
+            sending = false
+        }
+    }
+
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val match = callRequest?.second ?: return@rememberLauncherForActivityResult
+        callRequest = null
+        sending = true
+        scope.launch {
+            val outcome = if (granted) {
+                processor.continueAfterCallPermission(match)
+            } else {
+                processor.noteCallPermissionDenied(match.command)
+                null
+            }
+            applyCallOutcome(outcome)
+            sending = false
+        }
+    }
+
+    LaunchedEffect(contactsRequest?.first) {
+        if (contactsRequest != null) {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
+    LaunchedEffect(callRequest?.first) {
+        if (callRequest != null) {
+            callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val match = notificationRequest?.second ?: return@rememberLauncherForActivityResult
+        notificationRequest = null
+        sending = true
+        scope.launch {
+            applyCallOutcome(processor.continueAfterNotificationPermission(match))
+            sending = false
+        }
+    }
+
+    val screenshotConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ScreenshotCaptureService.grantAndCapture(context, result.resultCode, data)
+        } else {
+            processor.noteScreenshotDenied()
+        }
+    }
+
+    LaunchedEffect(accessRequest) {
+        if (accessRequest != 0L) {
+            val intent = if (accessTarget == AccessibilityTarget.ScreenReader) {
+                ScreenReaderAccess.settingsIntent(context)
+            } else {
+                WhatsAppSendAccess.settingsIntent(context)
+            }
+            runCatching { context.startActivity(intent) }
+        }
+    }
+
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        val match = calendarRequest?.second ?: return@rememberLauncherForActivityResult
+        calendarRequest = null
+        sending = true
+        scope.launch {
+            applyCallOutcome(processor.continueAfterCalendarPermission(match))
+            sending = false
+        }
+    }
+
+    LaunchedEffect(calendarRequest?.first) {
+        if (calendarRequest != null) {
+            calendarPermissionLauncher.launch(
+                arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
+            )
+        }
+    }
+
+    LaunchedEffect(notificationRequest?.first) {
+        if (notificationRequest != null && Build.VERSION.SDK_INT >= 33) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        val useBackend = photoRequest?.second == true
+        photoRequest = null
+        if (uri == null) {
+            processor.notePhotoCancelled()
+            return@rememberLauncherForActivityResult
+        }
+        sending = true
+        scope.launch {
+            applyCallOutcome(processor.describePickedPhoto(uri, useBackend))
+            sending = false
+        }
+    }
+
+    LaunchedEffect(photoRequest?.first) {
+        if (photoRequest != null) {
+            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+    }
+
+    LaunchedEffect(screenshotRequest) {
+        if (screenshotRequest != 0L) {
+            val manager = context.getSystemService(MediaProjectionManager::class.java)
+            screenshotConsentLauncher.launch(manager.createScreenCaptureIntent())
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (SessionMessageStore.snapshot().isEmpty()) {
             SessionMessageStore.add(
                 ChatMessage(
                     role = MessageRole.Assistant,
-                    text = "Hi — I'm KAI. Local phone commands run on-device; " +
+                    text = "Hi — I'm KAI. Local phone commands, including calls, run on-device; " +
                         "everything else goes to the backend chat API.",
                 ),
             )
@@ -90,7 +281,7 @@ fun TextChatScreen(
     pending?.let { match ->
         AlertDialog(
             onDismissRequest = {
-                processor.cancelPendingConfirmation()
+                processor.cancelPendingConfirmation(deviceOnly = match.command.staysOnDevice())
                 pending = null
             },
             title = { Text("Confirm action") },
@@ -102,7 +293,7 @@ fun TextChatScreen(
                         pending = null
                         sending = true
                         scope.launch {
-                            processor.confirmAndExecute(confirmed)
+                            applyCallOutcome(processor.confirmAndExecute(confirmed))
                             sending = false
                         }
                     },
@@ -111,7 +302,9 @@ fun TextChatScreen(
             dismissButton = {
                 TextButton(
                     onClick = {
-                        processor.cancelPendingConfirmation()
+                        processor.cancelPendingConfirmation(
+                            deviceOnly = match.command.staysOnDevice(),
+                        )
                         pending = null
                     },
                 ) { Text("Cancel") }
@@ -180,12 +373,7 @@ fun TextChatScreen(
                         draft = ""
                         sending = true
                         scope.launch {
-                            when (val outcome = processor.handleUserText(text)) {
-                                is TurnOutcome.NeedsConfirmation -> pending = outcome.match
-                                is TurnOutcome.LocalReady,
-                                is TurnOutcome.CloudReady,
-                                -> Unit
-                            }
+                            applyCallOutcome(processor.handleUserText(text))
                             sending = false
                         }
                     },
@@ -196,6 +384,28 @@ fun TextChatScreen(
             Spacer(modifier = Modifier.height(4.dp))
         }
     }
+}
+
+private fun linkify(text: String, color: androidx.compose.ui.graphics.Color): AnnotatedString {
+    val builder = AnnotatedString.Builder()
+    val urls = Regex("""https?://[^\s)]+""")
+    var cursor = 0
+    for (match in urls.findAll(text)) {
+        val start = match.range.first
+        if (start > cursor) builder.append(text.substring(cursor, start))
+        val url = match.value.trimEnd('.', ',', ';')
+        builder.pushLink(
+            LinkAnnotation.Url(
+                url,
+                TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline)),
+            ),
+        )
+        builder.append(url)
+        builder.pop()
+        cursor = start + url.length
+    }
+    if (cursor < text.length) builder.append(text.substring(cursor))
+    return builder.toAnnotatedString()
 }
 
 @Composable
@@ -230,7 +440,11 @@ private fun MessageBubble(message: ChatMessage) {
                 .background(bg)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            Text(text = message.text, color = fg, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = linkify(message.text, fg),
+                color = fg,
+                style = MaterialTheme.typography.bodyLarge,
+            )
         }
     }
 }

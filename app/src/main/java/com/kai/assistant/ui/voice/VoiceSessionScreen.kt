@@ -1,8 +1,12 @@
 package com.kai.assistant.ui.voice
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -39,7 +43,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 // Required: capital-M Modifier class (not the modifier package).
 import androidx.compose.ui.Modifier
@@ -48,12 +57,20 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kai.assistant.KaiApplication
+import com.kai.assistant.R
+import com.kai.assistant.data.KaiSettings
 import com.kai.assistant.data.MessageRole
+import com.kai.assistant.tools.AccessibilityTarget
+import com.kai.assistant.tools.ScreenReaderAccess
+import com.kai.assistant.tools.ScreenshotCaptureService
+import com.kai.assistant.tools.WhatsAppSendAccess
 import com.kai.assistant.ui.components.MicStatusChip
 import com.kai.assistant.ui.components.VoiceActivityIndicator
 import com.kai.assistant.voice.VoicePhase
@@ -64,18 +81,147 @@ import com.kai.assistant.voice.VoiceSessionViewModel
 fun VoiceSessionScreen(
     onBack: () -> Unit,
     onOpenChat: () -> Unit,
+    wakeListenToken: Long = 0L,
     viewModel: VoiceSessionViewModel = viewModel(),
 ) {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
     val micStatus by viewModel.micStatus.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val contactsRequest by viewModel.contactsPermissionRequest.collectAsStateWithLifecycle()
+    val callRequest by viewModel.callPermissionRequest.collectAsStateWithLifecycle()
+    val accessRequest by viewModel.accessibilitySettingsRequest.collectAsStateWithLifecycle()
+    val accessTarget by viewModel.accessibilityTarget.collectAsStateWithLifecycle()
+    val notificationRequest by viewModel.notificationPermissionRequest.collectAsStateWithLifecycle()
+    val calendarRequest by viewModel.calendarPermissionRequest.collectAsStateWithLifecycle()
+    val screenshotRequest by viewModel.screenshotConsentRequest.collectAsStateWithLifecycle()
+    val photoRequest by viewModel.photoPickRequest.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val kaiSettings by (context.applicationContext as KaiApplication)
+        .settingsRepository.settings.collectAsStateWithLifecycle(initialValue = KaiSettings())
 
+    var talkAfterGrant by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        viewModel.onWakeScreenOpen(granted)
+        if (granted && talkAfterGrant) viewModel.onPushToTalkPressed()
+        talkAfterGrant = false
+    }
+
+    LaunchedEffect(Unit) {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) viewModel.onWakeScreenOpen(true) else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    LaunchedEffect(wakeListenToken) {
+        if (wakeListenToken == 0L) return@LaunchedEffect
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            viewModel.onPushToTalkPressed()
+            viewModel.onBackgroundWake()
+        } else {
+            talkAfterGrant = true
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.onWakeScreenClosed() }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onContactsPermissionResult(granted)
+    }
+
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onCallPermissionResult(granted)
+    }
+
+    LaunchedEffect(contactsRequest?.token) {
+        if (contactsRequest != null) {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
+    LaunchedEffect(callRequest?.token) {
+        if (callRequest != null) {
+            callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onNotificationPermissionResult(granted)
+    }
+
+    val screenshotConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ScreenshotCaptureService.grantAndCapture(context, result.resultCode, data)
+        } else {
+            viewModel.onScreenshotConsentDenied()
+        }
+    }
+
+    LaunchedEffect(accessRequest) {
+        if (accessRequest != 0L) {
+            val intent = if (accessTarget == AccessibilityTarget.ScreenReader) {
+                ScreenReaderAccess.settingsIntent(context)
+            } else {
+                WhatsAppSendAccess.settingsIntent(context)
+            }
+            runCatching { context.startActivity(intent) }
+        }
+    }
+
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        viewModel.onCalendarPermissionResult()
+    }
+
+    LaunchedEffect(calendarRequest?.token) {
+        if (calendarRequest != null) {
+            calendarPermissionLauncher.launch(
+                arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
+            )
+        }
+    }
+
+    LaunchedEffect(notificationRequest?.token) {
+        if (notificationRequest != null && Build.VERSION.SDK_INT >= 33) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        viewModel.onPhotoPicked(uri)
+    }
+
+    LaunchedEffect(photoRequest?.first) {
+        if (photoRequest != null) {
+            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+    }
+
+    LaunchedEffect(screenshotRequest) {
+        if (screenshotRequest != 0L) {
+            val manager = context.getSystemService(MediaProjectionManager::class.java)
+            screenshotConsentLauncher.launch(manager.createScreenCaptureIntent())
         }
     }
 
@@ -143,7 +289,10 @@ fun VoiceSessionScreen(
             MicStatusChip(status = micStatus)
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "No background recording — mic is only active while you hold.",
+                text = stringResource(
+                    if (kaiSettings.backgroundHeyKai) R.string.wake_background_on
+                    else R.string.wake_background_limit,
+                ),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -199,8 +348,10 @@ fun VoiceSessionScreen(
                 enabled = ui.pendingConfirmation == null && ui.phase != VoicePhase.Processing,
                 onHoldChanged = { isHolding ->
                     if (isHolding) {
+                        talkAfterGrant = true
                         ensureMicThen { viewModel.onPushToTalkPressed() }
                     } else {
+                        talkAfterGrant = false
                         viewModel.onPushToTalkReleased()
                     }
                 },

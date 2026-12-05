@@ -1,0 +1,1 @@
+{"placeholder":true,"prompt":{},"bindings":{"prompt":{"node":"6","input":"text"},"seed":{"node":"3","input":"seed"},"image":{"node":"10","input":"image"}},"instructions":"Placeholder only. Use an API-exported product-preserving graph and update bindings."}

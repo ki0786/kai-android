@@ -2,6 +2,7 @@ package com.kai.assistant.ui.settings
 
 import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
@@ -25,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -33,8 +35,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 // Required: capital-M Modifier class (not the modifier package).
 import androidx.compose.ui.Modifier
@@ -43,13 +48,25 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kai.assistant.BuildConfig
+import com.kai.assistant.api.BackendEndpoint
+import com.kai.assistant.api.BackendLocator
 import com.kai.assistant.data.SettingsRepository
 import com.kai.assistant.data.VoiceGender
+import com.kai.assistant.pcbridge.PcBridgeClient
+import com.kai.assistant.pcbridge.PcBridgePrefs
 import com.kai.assistant.tools.LocalToolRouter
+import com.kai.assistant.tools.MemoryKind
+import com.kai.assistant.tools.PersonalMemoryStore
+import com.kai.assistant.tools.ScreenReaderAccess
+import com.kai.assistant.tools.WhatsAppSendAccess
 import com.kai.assistant.tools.toast
 import com.kai.assistant.ui.components.MicStatus
 import com.kai.assistant.ui.components.MicStatusChip
+import com.kai.assistant.voice.wake.WakePresence
+import com.kai.assistant.voice.wake.WakeRuntime
+import com.kai.assistant.voice.wake.keywordsThreshold
 import kotlinx.coroutines.launch
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,6 +80,20 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val tools = remember(context) { LocalToolRouter(context) }
+    val memoryStore = remember(context) { PersonalMemoryStore(context.applicationContext) }
+    val memories by memoryStore.memories.collectAsStateWithLifecycle(emptyList())
+    val backendEndpoint = remember(context) { BackendEndpoint.get(context) }
+    val backendLocator = remember(context) { BackendLocator(context.applicationContext, backendEndpoint) }
+    val backendUrl by backendEndpoint.url.collectAsStateWithLifecycle()
+    var backendStatus by remember { mutableStateOf("") }
+    var backendSearching by remember { mutableStateOf(false) }
+    var editingId by remember { mutableLongStateOf(-1L) }
+    var draft by remember { mutableStateOf("") }
+    val pcPrefs = remember(context) { PcBridgePrefs(context) }
+    var pcUrl by remember { mutableStateOf(pcPrefs.serverUrl) }
+    var pcToken by remember { mutableStateOf(pcPrefs.accessToken) }
+    var pcStatus by remember { mutableStateOf("") }
+    var pcTesting by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -72,6 +103,21 @@ fun SettingsScreen(
         context,
         Manifest.permission.RECORD_AUDIO,
     ) == PackageManager.PERMISSION_GRANTED
+    val contactsGranted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_CONTACTS,
+    ) == PackageManager.PERMISSION_GRANTED
+    val callGranted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.CALL_PHONE,
+    ) == PackageManager.PERMISSION_GRANTED
+    var calendarGranted by remember { mutableStateOf(tools.calendarGranted()) }
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { calendarGranted = tools.calendarGranted() }
+    val whatsAppSendOn = WhatsAppSendAccess.isEnabled(context)
+    val screenReaderOn = ScreenReaderAccess.isEnabled(context)
+    val wakePresence by WakeRuntime.presence.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -94,9 +140,14 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SectionTitle("Privacy")
-            MicStatusChip(status = MicStatus.Off)
+            MicStatusChip(status = wakePresence.asSettingsMicStatus())
             Text(
-                text = "Mic stays off unless you start a voice session. KAI never records in the background.",
+                text = if (settings.backgroundHeyKai) {
+                    "Background Hey KAI is on. It uses an on-device model. Microphone audio is not uploaded."
+                } else {
+                    "Background Hey KAI is off until you turn it on from the home screen. " +
+                        "It uses an on-device model. Microphone audio is not uploaded."
+                },
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -114,6 +165,106 @@ fun SettingsScreen(
                     onClick = { tools.openAppSettings().toast(context) },
                 ) { Text("App permissions") }
             }
+            Text(
+                text = if (contactsGranted) {
+                    "Contacts permission: granted"
+                } else {
+                    "Contacts permission: not granted"
+                },
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = "Used only on this phone to match “call <name>” and WhatsApp sends. Numbers are not sent to the server.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = { permissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
+            ) { Text("Request contacts") }
+            Text(
+                text = if (callGranted) {
+                    "Phone permission: granted"
+                } else {
+                    "Phone permission: not granted"
+                },
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = "Lets KAI start “call <name>” immediately. The number stays on this phone.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = { permissionLauncher.launch(Manifest.permission.CALL_PHONE) },
+            ) { Text("Request phone calls") }
+            Text(
+                text = if (calendarGranted) {
+                    "Calendar permission: granted"
+                } else {
+                    "Calendar permission: not granted"
+                },
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = "Used on this phone to add events, read today's schedule, and speak the daily briefing.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = {
+                    calendarPermissionLauncher.launch(
+                        arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
+                    )
+                },
+            ) { Text("Request calendar") }
+            Text(
+                text = if (whatsAppSendOn) "WhatsApp send: on" else "WhatsApp send: off",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = "Used only to tap Send after you ask KAI to send a WhatsApp message.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = {
+                    runCatching { context.startActivity(WhatsAppSendAccess.settingsIntent(context)) }
+                },
+            ) { Text(if (whatsAppSendOn) "Accessibility settings" else "Turn on WhatsApp send") }
+            Text(
+                text = if (screenReaderOn) "Screen reader: on" else "Screen reader: off",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = "Used only when you ask what is on the screen. The description stays on this phone.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = {
+                    runCatching { context.startActivity(ScreenReaderAccess.settingsIntent(context)) }
+                },
+            ) { Text(if (screenReaderOn) "Screen reader settings" else "Turn on screen reader") }
+            if (Build.VERSION.SDK_INT >= 33) {
+                TextButton(
+                    onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                ) { Text("Request notifications") }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SectionTitle("KGN Furniture enquiries")
+            Text(
+                text = "KAI can answer WhatsApp Business customers from Business info you enter. " +
+                    "Personal WhatsApp is never read. Auto-reply is off until you turn it on in the inbox.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "Open Enquiry inbox from the home screen to fill Business info, grant notification " +
+                    "access, and flip the switch.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             SectionTitle("Language")
@@ -152,6 +303,22 @@ fun SettingsScreen(
                 },
                 valueRange = 0.5f..2.0f,
             )
+            Text(
+                text = "Hey KAI sensitivity: ${"%.2f".format(java.util.Locale.US, keywordsThreshold(settings.heyKaiSensitivity))} threshold",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = "Higher is easier to trigger. The wake word is spotted on this phone.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+                value = settings.heyKaiSensitivity,
+                onValueChange = { value ->
+                    scope.launch { settingsRepository.setHeyKaiSensitivity(value) }
+                },
+                valueRange = 0f..1f,
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             SectionTitle("Memory")
@@ -163,10 +330,66 @@ fun SettingsScreen(
                 },
             )
             Text(
-                text = "Memory stays off the cloud until you explicitly save something. Sensitive data requires consent.",
+                text = "Memory stays on this phone. A fact is saved only when you ask to remember it. " +
+                    "Secrets are saved only if you explicitly ask.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            SettingsToggleRow(
+                title = "Keep recent chat history",
+                checked = settings.chatHistoryEnabled,
+                onCheckedChange = { enabled ->
+                    scope.launch { settingsRepository.setChatHistoryEnabled(enabled) }
+                    if (!enabled) memoryStore.clearTurns()
+                },
+            )
+            Text(
+                text = "Off by default. When on, the last 100 lines of your chats stay on this phone " +
+                    "so you can ask \"what did we talk about\". Turning it off deletes them.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (memories.isEmpty()) {
+                Text(
+                    text = "No saved memories yet.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            memories.forEach { memory ->
+                val label = if (memory.kind == MemoryKind.Project) "Project" else "Fact"
+                Text(
+                    text = "$label: ${memory.text}",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                if (editingId == memory.id) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Edit memory") },
+                    )
+                    Row {
+                        TextButton(
+                            onClick = {
+                                memoryStore.update(memory.id, draft)
+                                editingId = -1L
+                            },
+                        ) { Text("Save") }
+                        TextButton(onClick = { editingId = -1L }) { Text("Cancel") }
+                    }
+                } else {
+                    Row {
+                        TextButton(
+                            onClick = {
+                                editingId = memory.id
+                                draft = memory.text
+                            },
+                        ) { Text("Edit") }
+                        TextButton(onClick = { memoryStore.delete(memory.id) }) { Text("Delete") }
+                    }
+                }
+            }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             SectionTitle("Appearance")
@@ -205,29 +428,120 @@ fun SettingsScreen(
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SectionTitle("PC bridge (Tailscale)")
+            Text(
+                text = "HTTPS Tailscale URL for the Windows assistant. Token is encrypted on this phone and never baked into the APK.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = pcUrl,
+                onValueChange = { pcUrl = it },
+                label = { Text("Tailscale URL") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = pcToken,
+                onValueChange = { pcToken = it },
+                label = { Text("ACCESS_TOKEN") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = {
+                        pcPrefs.serverUrl = pcUrl
+                        pcPrefs.accessToken = pcToken
+                        pcStatus = "Saved on this phone."
+                    },
+                ) { Text("Save") }
+                TextButton(
+                    enabled = !pcTesting,
+                    onClick = {
+                        pcPrefs.serverUrl = pcUrl
+                        pcPrefs.accessToken = pcToken
+                        pcTesting = true
+                        pcStatus = "Testing…"
+                        scope.launch {
+                            val result = PcBridgeClient(pcPrefs).testConnection()
+                            pcTesting = false
+                            pcStatus = if (result.ok) {
+                                "Connected · ${result.body?.optString("brand")} · doctor ok"
+                            } else {
+                                "Failed: ${result.error ?: "HTTP ${result.code}"}"
+                            }
+                        }
+                    },
+                ) { Text(if (pcTesting) "Testing…" else "Test Connection") }
+            }
+            if (pcStatus.isNotBlank()) {
+                Text(pcStatus, style = MaterialTheme.typography.bodyMedium)
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             SectionTitle("Backend")
             Text(
-                text = "API base: ${BuildConfig.KAI_API_BASE_URL}",
+                text = "In use: $backendUrl",
                 style = MaterialTheme.typography.labelLarge,
             )
             Text(
-                text = "Keys never ship in the app — only this base URL. Override via local.properties.",
+                text = if (backendUrl == BuildConfig.KAI_API_BASE_URL) {
+                    "From the build (KAI_API_BASE_URL)."
+                } else {
+                    "Found on this Wi‑Fi. Build default: ${BuildConfig.KAI_API_BASE_URL}"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "If this address stops answering, KAI looks for the backend on port 8000 " +
+                    "on your current Wi‑Fi and switches to it. Keys never ship in the app.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (backendStatus.isNotEmpty()) {
+                Text(text = backendStatus, style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    enabled = !backendSearching,
+                    onClick = {
+                        backendSearching = true
+                        backendStatus = "Looking on this Wi‑Fi…"
+                        scope.launch {
+                            val found = backendLocator.rediscover(backendEndpoint.current(), force = true)
+                            backendStatus = found?.let { "Using $it." }
+                                ?: "No KAI backend answered on this Wi‑Fi. Is it running on port 8000?"
+                            backendSearching = false
+                        }
+                    },
+                ) { Text(if (backendSearching) "Searching…" else "Find on this Wi‑Fi") }
+                TextButton(
+                    onClick = {
+                        backendEndpoint.reset()
+                        backendStatus = ""
+                    },
+                ) { Text("Use build address") }
+            }
             TextButton(
                 onClick = {
-                    val intent = Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse(BuildConfig.KAI_API_BASE_URL),
-                    )
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(backendUrl))
                     runCatching { context.startActivity(intent) }
                 },
-            ) { Text("Open base URL") }
+            ) { Text("Open address") }
 
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
+}
+
+private fun WakePresence.asSettingsMicStatus(): MicStatus = when (this) {
+    WakePresence.Off -> MicStatus.Off
+    WakePresence.Standby -> MicStatus.Standby
+    WakePresence.Listening -> MicStatus.Listening
+    WakePresence.Paused -> MicStatus.Paused
 }
 
 @Composable
