@@ -1,6 +1,7 @@
 package com.kai.assistant.pcbridge
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -103,20 +104,31 @@ class PcBridgeClient(
         }
     }
 
-    /** Hybrid escalate: PC FastAPI /api/chat with Bearer (Ollama/Gemini path). */
+    /**
+     * Hybrid escalate: PC FastAPI `/api/chat` with Bearer (Ollama/Gemini path).
+     *
+     * Desktop `validate_legacy_messages` accepts only `user`/`assistant` roles.
+     * Phone system prompts must be stripped or the PC returns HTTP 400 and chat
+     * falls through to LAN `:8000` → "brain is offline" despite a Connected bridge.
+     */
     suspend fun chatEscalate(messages: List<Pair<String, String>>): ChatResult = withContext(Dispatchers.IO) {
         try {
-            val arr = JSONArray()
-            for ((role, content) in messages) {
-                arr.put(JSONObject().put("role", role).put("content", content))
+            val arr = bridgeCompatibleMessagesJson(messages)
+            if (arr.length() == 0) {
+                Log.w(TAG, "chatEscalate: no user/assistant messages after filter")
+                return@withContext ChatResult(ok = false, reply = "No chat messages for PC", offline = true)
             }
             val (code, json) = request(
                 "/api/chat",
                 "POST",
                 JSONObject().put("messages", arr).put("provider", "ollama"),
             )
+            Log.i(TAG, "chatEscalate http=$code msgCount=${arr.length()}")
             if (code !in 200..299 || json == null) {
-                return@withContext ChatResult(ok = false, reply = json?.optString("detail") ?: "PC bridge HTTP $code", offline = true)
+                val detail = json?.optString("detail").orEmpty().ifBlank {
+                    json?.optString("error").orEmpty()
+                }.ifBlank { "PC bridge HTTP $code" }
+                return@withContext ChatResult(ok = false, reply = detail, offline = true)
             }
             val reply = json.optString("text").ifBlank {
                 json.optString("reply")
@@ -125,6 +137,7 @@ class PcBridgeClient(
             }.ifBlank { json.optString("content") }
             ChatResult(ok = reply.isNotBlank(), reply = reply.ifBlank { "Empty PC reply" }, offline = false)
         } catch (e: Exception) {
+            Log.w(TAG, "chatEscalate failed: ${e.javaClass.simpleName}")
             ChatResult(ok = false, reply = e.message ?: "PC unreachable", offline = true)
         }
     }
@@ -185,6 +198,7 @@ class PcBridgeClient(
     }
 
     companion object {
+        private const val TAG = "KaiPcBridge"
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
@@ -197,4 +211,31 @@ class PcBridgeClient(
             .retryOnConnectionFailure(false)
             .build()
     }
+}
+
+/**
+ * PC `/api/chat` legacy validator: roles must be exactly user|assistant and
+ * each object may only contain role+content. Drop system/tool/etc.
+ */
+internal fun bridgeCompatibleMessages(
+    messages: List<Pair<String, String>>,
+    maxContent: Int = 20_000,
+): List<Pair<String, String>> {
+    val out = ArrayList<Pair<String, String>>(messages.size)
+    for ((role, content) in messages) {
+        val r = role.trim().lowercase()
+        if (r != "user" && r != "assistant") continue
+        val c = content.trim()
+        if (c.isEmpty()) continue
+        out.add(r to c.take(maxContent))
+    }
+    return out
+}
+
+internal fun bridgeCompatibleMessagesJson(messages: List<Pair<String, String>>): JSONArray {
+    val arr = JSONArray()
+    for ((role, content) in bridgeCompatibleMessages(messages)) {
+        arr.put(JSONObject().put("role", role).put("content", content))
+    }
+    return arr
 }
