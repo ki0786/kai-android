@@ -10,7 +10,7 @@ import java.time.ZoneId
 class EnquiryEngineTest {
     private val zone = ZoneId.of("Asia/Kolkata")
     private val info = BusinessInfo(
-        businessName = "Sagar Furniture",
+        businessName = "KGN Furniture",
         address = "123 MG Road, Bengaluru",
         hours = OpeningHours(
             DayOfWeek.entries.associateWith { DayHours(10 * 60, 20 * 60) },
@@ -82,9 +82,9 @@ class EnquiryEngineTest {
                 ids = listOf("919999999999@s.whatsapp.net"),
                 hasReplyAction = true,
                 messages = listOf(
-                    NotifiedMessage("I will call you", 1_700_000_001_000L, sender = "Sagar Furniture"),
+                    NotifiedMessage("I will call you", 1_700_000_001_000L, sender = "KGN Furniture"),
                 ),
-                selfName = "Sagar Furniture",
+                selfName = "KGN Furniture",
             ),
         )
         assertTrue(repo.get(key)!!.ownerHandling)

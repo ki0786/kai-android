@@ -7,7 +7,10 @@
     <string name="cta_enquiry_inbox">Enquiry inbox</string>
     <string name="cta_books">Business books</string>
     <string name="cta_business">Business</string>
+    <string name="cta_ultimate_hub">Ultimate Hub</string>
     <string name="enquiry_listener_label">KAI WhatsApp Business enquiries</string>
+    <string name="driving_listener_label">KAI Driving Mode</string>
+    <string name="driving_fgs_reason">Keeps Driving Mode active so urgent calls and messages can be screened while you drive</string>
     <string name="mic_idle">Mic off</string>
     <string name="mic_listening">Listening</string>
     <string name="mic_processing">Processing</string>

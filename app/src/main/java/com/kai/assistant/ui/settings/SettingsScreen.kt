@@ -52,6 +52,8 @@ import com.kai.assistant.api.BackendEndpoint
 import com.kai.assistant.api.BackendLocator
 import com.kai.assistant.data.SettingsRepository
 import com.kai.assistant.data.VoiceGender
+import com.kai.assistant.pcbridge.PcBridgeClient
+import com.kai.assistant.pcbridge.PcBridgePrefs
 import com.kai.assistant.tools.LocalToolRouter
 import com.kai.assistant.tools.MemoryKind
 import com.kai.assistant.tools.PersonalMemoryStore
@@ -64,6 +66,7 @@ import com.kai.assistant.voice.wake.WakePresence
 import com.kai.assistant.voice.wake.WakeRuntime
 import com.kai.assistant.voice.wake.keywordsThreshold
 import kotlinx.coroutines.launch
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +89,11 @@ fun SettingsScreen(
     var backendSearching by remember { mutableStateOf(false) }
     var editingId by remember { mutableLongStateOf(-1L) }
     var draft by remember { mutableStateOf("") }
+    val pcPrefs = remember(context) { PcBridgePrefs(context) }
+    var pcUrl by remember { mutableStateOf(pcPrefs.serverUrl) }
+    var pcToken by remember { mutableStateOf(pcPrefs.accessToken) }
+    var pcStatus by remember { mutableStateOf("") }
+    var pcTesting by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -244,7 +252,7 @@ fun SettingsScreen(
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            SectionTitle("Sagar Furniture enquiries")
+            SectionTitle("KGN Furniture enquiries")
             Text(
                 text = "KAI can answer WhatsApp Business customers from Business info you enter. " +
                     "Personal WhatsApp is never read. Auto-reply is off until you turn it on in the inbox.",
@@ -417,6 +425,59 @@ fun SettingsScreen(
                 TextButton(onClick = { tools.startTimer(60, "KAI timer").toast(context) }) {
                     Text("1‑min timer")
                 }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SectionTitle("PC bridge (Tailscale)")
+            Text(
+                text = "HTTPS Tailscale URL for the Windows assistant. Token is encrypted on this phone and never baked into the APK.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = pcUrl,
+                onValueChange = { pcUrl = it },
+                label = { Text("Tailscale URL") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = pcToken,
+                onValueChange = { pcToken = it },
+                label = { Text("ACCESS_TOKEN") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = {
+                        pcPrefs.serverUrl = pcUrl
+                        pcPrefs.accessToken = pcToken
+                        pcStatus = "Saved on this phone."
+                    },
+                ) { Text("Save") }
+                TextButton(
+                    enabled = !pcTesting,
+                    onClick = {
+                        pcPrefs.serverUrl = pcUrl
+                        pcPrefs.accessToken = pcToken
+                        pcTesting = true
+                        pcStatus = "Testing…"
+                        scope.launch {
+                            val result = PcBridgeClient(pcPrefs).testConnection()
+                            pcTesting = false
+                            pcStatus = if (result.ok) {
+                                "Connected · ${result.body?.optString("brand")} · doctor ok"
+                            } else {
+                                "Failed: ${result.error ?: "HTTP ${result.code}"}"
+                            }
+                        }
+                    },
+                ) { Text(if (pcTesting) "Testing…" else "Test Connection") }
+            }
+            if (pcStatus.isNotBlank()) {
+                Text(pcStatus, style = MaterialTheme.typography.bodyMedium)
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))

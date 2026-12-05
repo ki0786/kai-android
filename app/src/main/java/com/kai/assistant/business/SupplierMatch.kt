@@ -107,5 +107,5 @@ fun orderMessage(lines: List<MaterialLine>): String {
         val unit = if (line.unit.isBlank()) "" else " ${line.unit}"
         "- ${line.name}: ${com.kai.assistant.books.formatQty(line.qty)}$unit"
     }
-    return "Sagar Furniture order\n$body\nPlease reply with the total bill only."
+    return "KGN Furniture order\n$body\nPlease reply with the total bill only."
 }

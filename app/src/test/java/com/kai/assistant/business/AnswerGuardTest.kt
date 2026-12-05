@@ -8,7 +8,7 @@ import java.time.LocalDateTime
 
 class AnswerGuardTest {
     private val info = BusinessInfo(
-        businessName = "Sagar Furniture",
+        businessName = "KGN Furniture",
         address = "123 MG Road, Bengaluru",
         hours = OpeningHours(
             mapOf(DayOfWeek.MONDAY to DayHours(10 * 60, 20 * 60)),

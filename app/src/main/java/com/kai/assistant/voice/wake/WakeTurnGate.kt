@@ -37,7 +37,7 @@ internal class WakeTurnGateState {
     }
 }
 
-internal object WakeTurnGate {
+object WakeTurnGate {
     private val state = WakeTurnGateState()
 
     @Volatile

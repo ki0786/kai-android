@@ -53,3 +53,30 @@ obj/
 
 # OS
 Thumbs.db
+
+# --- KAI Ultimate Merge: PC backend (desktop-mobile-assistant) ---
+# Never commit secrets or local runtime state
+.env
+.env.*
+!.env.example
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/workspace/
+!desktop-mobile-assistant/workspace/.gitkeep
+
+# Nested companion Android project must not collide with :app
+desktop-mobile-assistant/android_companion/.gradle/
+desktop-mobile-assistant/android_companion/.idea/
+desktop-mobile-assistant/android_companion/.kotlin/
+desktop-mobile-assistant/android_companion/build/
+desktop-mobile-assistant/android_companion/app/build/
+desktop-mobile-assistant/android_companion/local.properties
+desktop-mobile-assistant/android_companion/**/*.apk
+
+# Nested build artifacts under the PC backend tree
+desktop-mobile-assistant/**/build/
+desktop-mobile-assistant/**/.gradle/
+desktop-mobile-assistant/**/__pycache__/

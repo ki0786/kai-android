@@ -11,10 +11,12 @@ import com.kai.assistant.ui.business.BusinessInfoScreen
 import com.kai.assistant.ui.daymaster.BusinessScreen
 import com.kai.assistant.ui.business.EnquiryInboxScreen
 import com.kai.assistant.ui.chat.TextChatScreen
+import com.kai.assistant.driving.DrivingScreen
 import com.kai.assistant.ui.home.HomeScreen
 import com.kai.assistant.ui.navigation.KaiDestination
 import com.kai.assistant.ui.settings.SettingsScreen
 import com.kai.assistant.ui.voice.VoiceSessionScreen
+import com.kai.assistant.ultimatehub.UltimateHubScreen
 
 @Composable
 fun KaiApp(
@@ -62,6 +64,7 @@ fun KaiApp(
                 onOpenEnquiryInbox = { navController.navigate(KaiDestination.EnquiryInbox.route) },
                 onOpenBooks = { navController.navigate(KaiDestination.Books.route) },
                 onOpenBusiness = { navController.navigate(KaiDestination.Business.route) },
+                onOpenUltimateHub = { navController.navigate(KaiDestination.UltimateHub.route) },
             )
         }
         composable(KaiDestination.Voice.route) {
@@ -110,6 +113,15 @@ fun KaiApp(
                 onBack = { navController.popBackStack() },
                 openMoneyDue = openMoneyDue,
             )
+        }
+        composable(KaiDestination.UltimateHub.route) {
+            UltimateHubScreen(
+                onBack = { navController.popBackStack() },
+                onOpenDriving = { navController.navigate(KaiDestination.Driving.route) },
+            )
+        }
+        composable(KaiDestination.Driving.route) {
+            DrivingScreen(onBack = { navController.popBackStack() })
         }
     }
 }

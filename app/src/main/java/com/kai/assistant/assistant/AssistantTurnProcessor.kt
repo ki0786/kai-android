@@ -7,6 +7,8 @@ import com.kai.assistant.data.ChatMessage
 import com.kai.assistant.data.MessageRole
 import com.kai.assistant.data.SessionMessageStore
 import com.kai.assistant.data.SettingsRepository
+import com.kai.assistant.pcbridge.PcBridgeClient
+import com.kai.assistant.pcbridge.PcBridgePrefs
 import com.kai.assistant.tools.AccessibilityTarget
 import com.kai.assistant.tools.CallResolution
 import com.kai.assistant.tools.ContactMatcher
@@ -97,6 +99,8 @@ class AssistantTurnProcessor(
     private val tools: LocalToolRouter = LocalToolRouter(context.applicationContext),
     private val settingsRepository: SettingsRepository = SettingsRepository(context.applicationContext),
     private val photos: PhotoDescriber = PhotoDescriber(context.applicationContext),
+    private val pcBridge: PcBridgeClient = PcBridgeClient(context.applicationContext),
+    private val pcPrefs: PcBridgePrefs = PcBridgePrefs(context.applicationContext),
 ) {
     private val memory get() = tools.memoryStore()
     fun ingestUserText(text: String, deviceOnly: Boolean = false): ChatMessage {
@@ -765,6 +769,25 @@ class AssistantTurnProcessor(
             .filter { it.role != MessageRole.System && !it.deviceOnly && it.text.isNotBlank() }
             .takeLast(24)
         val transcript = listOf(ChatMessage(role = MessageRole.System, text = KAI_SYSTEM_PROMPT)) + history
+
+        // Local phone/KGN already failed to match — try PC hybrid brain over Tailscale first.
+        if (pcPrefs.isConfigured()) {
+            val messages = transcript.map { msg ->
+                val role = when (msg.role) {
+                    MessageRole.System -> "system"
+                    MessageRole.User -> "user"
+                    MessageRole.Assistant -> "assistant"
+                }
+                role to msg.text
+            }
+            val pc = pcBridge.chatEscalate(messages)
+            if (pc.ok) {
+                val reply = fixCantActReply(pc.reply)
+                SessionMessageStore.add(ChatMessage(role = MessageRole.Assistant, text = reply, deviceOnly = false))
+                memory.recordTurn(role = "assistant", text = reply, allowSecret = false)
+                return TurnOutcome.CloudReady(reply = reply, offline = false)
+            }
+        }
 
         val result = withContext(Dispatchers.IO) {
             api.sendChat(SessionMessageStore.SESSION_ID, transcript)

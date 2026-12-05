@@ -109,7 +109,7 @@ fun BooksScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Sagar Furniture. Saved on this phone only. KAI does not pay anyone. A supplier is messaged only after you tag that chat as Supplier and a tagged labour asks for a material saved against them.",
+                text = "KGN Furniture. Saved on this phone only. KAI does not pay anyone. A supplier is messaged only after you tag that chat as Supplier and a tagged labour asks for a material saved against them.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

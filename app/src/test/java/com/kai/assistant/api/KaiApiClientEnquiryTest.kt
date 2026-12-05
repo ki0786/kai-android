@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 class KaiApiClientEnquiryTest {
     private val info = BusinessInfo(
-        businessName = "Sagar Furniture",
+        businessName = "KGN Furniture",
         address = "123 MG Road, Bengaluru",
         hours = OpeningHours(DayOfWeek.entries.associateWith { DayHours(10 * 60, 20 * 60) }),
     )

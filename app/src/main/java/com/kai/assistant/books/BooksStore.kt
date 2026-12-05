@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
 /**
- * Sagar Furniture's books, on this phone only.
+ * KGN Furniture's books, on this phone only.
  * The file is in the no-backup folder, so it is not copied to cloud backup.
  * There are no API keys here. Saving an entry does not pay anyone or message a supplier.
  */

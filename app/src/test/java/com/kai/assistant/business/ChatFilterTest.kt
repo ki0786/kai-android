@@ -17,7 +17,7 @@ class ChatFilterTest {
         conversationTitle: String? = null,
         category: String? = "msg",
         postedAtMs: Long = 1_000L,
-        selfName: String? = "Sagar Furniture",
+        selfName: String? = "KGN Furniture",
     ) = NotificationFacts(
         packageName = packageName,
         title = title,

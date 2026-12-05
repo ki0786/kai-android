@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Driving Companion</string>
+    <string name="fgs_reason">Monitors user-enabled driving mode and presents urgent message alerts while the user is driving.</string>
+</resources>

@@ -108,10 +108,10 @@ class Phase2DeskTest {
         assertEquals(1, snap.locations.size)
         snap = engine.apply(
             snap,
-            BooksAction.DeskProfile("Sagar Desk", "29AAAAA0000A1Z5", "Karnataka", 12, 8),
+            BooksAction.DeskProfile("KGN Desk", "29AAAAA0000A1Z5", "Karnataka", 12, 8),
             nowMs + 5,
         ).snapshot
-        assertEquals("Sagar Desk", snap.desk.shopName)
+        assertEquals("KGN Desk", snap.desk.shopName)
         assertEquals(12, snap.desk.discountLimitPct)
         val brief = DeskMath.morningBrief(snap, nowMs, zone)
         assertEquals(1, brief.leadsToday)
