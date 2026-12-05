@@ -737,6 +737,23 @@ class AssistantTurnProcessor(
     }
 
     private suspend fun callResearch(query: String): TurnOutcome {
+        // When the PC bridge is configured, escalate research-style questions over Tailscale
+        // instead of hard-failing on a down LAN kai-backend (:8000).
+        if (pcPrefs.isConfigured()) {
+            val messages = listOf(
+                "system" to KAI_SYSTEM_PROMPT,
+                "user" to query,
+            )
+            val pc = pcBridge.chatEscalate(messages)
+            if (pc.ok && pc.reply.isNotBlank()) {
+                val reply = fixCantActReply(pc.reply)
+                SessionMessageStore.add(
+                    ChatMessage(role = MessageRole.Assistant, text = reply, deviceOnly = false),
+                )
+                memory.recordTurn(role = "assistant", text = reply, allowSecret = false)
+                return TurnOutcome.CloudReady(reply = reply, offline = false, spoken = reply)
+            }
+        }
         brainOfflineOrNull()?.let { return it }
         val result = withContext(Dispatchers.IO) {
             api.research(query, SessionMessageStore.SESSION_ID)
@@ -764,38 +781,67 @@ class AssistantTurnProcessor(
     }
 
     private suspend fun callCloud(): TurnOutcome {
-        brainOfflineOrNull()?.let { return it }
         val history = SessionMessageStore.snapshot()
             .filter { it.role != MessageRole.System && !it.deviceOnly && it.text.isNotBlank() }
             .takeLast(24)
         val transcript = listOf(ChatMessage(role = MessageRole.System, text = KAI_SYSTEM_PROMPT)) + history
+        val messages = transcript.map { msg ->
+            val role = when (msg.role) {
+                MessageRole.System -> "system"
+                MessageRole.User -> "user"
+                MessageRole.Assistant -> "assistant"
+            }
+            role to msg.text
+        }
 
-        // Local phone/KGN already failed to match — try PC hybrid brain over Tailscale first.
-        if (pcPrefs.isConfigured()) {
-            val messages = transcript.map { msg ->
-                val role = when (msg.role) {
-                    MessageRole.System -> "system"
-                    MessageRole.User -> "user"
-                    MessageRole.Assistant -> "assistant"
+        // Local phone/KGN already unmatched — prefer PC bridge even when LAN :8000 is down.
+        val hybrid = resolveHybridChat(
+            bridgeConfigured = pcPrefs.isConfigured(),
+            bridgeChat = {
+                val pc = pcBridge.chatEscalate(messages)
+                BridgeChatResult(ok = pc.ok, reply = pc.reply)
+            },
+            lanHealthy = {
+                withContext(Dispatchers.IO) {
+                    try {
+                        api.pingHealth()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
                 }
-                role to msg.text
-            }
-            val pc = pcBridge.chatEscalate(messages)
-            if (pc.ok) {
-                val reply = fixCantActReply(pc.reply)
-                SessionMessageStore.add(ChatMessage(role = MessageRole.Assistant, text = reply, deviceOnly = false))
-                memory.recordTurn(role = "assistant", text = reply, allowSecret = false)
-                return TurnOutcome.CloudReady(reply = reply, offline = false)
-            }
-        }
+            },
+            lanChat = {
+                val result = withContext(Dispatchers.IO) {
+                    api.sendChat(SessionMessageStore.SESSION_ID, transcript)
+                }
+                LanChatResult(
+                    ok = result.ok,
+                    reply = if (result.ok) fixCantActReply(result.reply) else result.reply,
+                    offline = result.offline || result.code == 503,
+                )
+            },
+        )
 
-        val result = withContext(Dispatchers.IO) {
-            api.sendChat(SessionMessageStore.SESSION_ID, transcript)
+        val reply = if (hybrid.viaBridge) fixCantActReply(hybrid.reply) else hybrid.reply
+        if (hybrid.offline && reply == BRAIN_OFFLINE) {
+            remember(BRAIN_OFFLINE, deviceOnly = true)
+        } else {
+            SessionMessageStore.add(
+                ChatMessage(
+                    role = MessageRole.Assistant,
+                    text = reply,
+                    deviceOnly = hybrid.offline,
+                ),
+            )
+            memory.recordTurn(role = "assistant", text = reply, allowSecret = false)
         }
-        val reply = if (result.ok) fixCantActReply(result.reply) else result.reply
-        SessionMessageStore.add(ChatMessage(role = MessageRole.Assistant, text = reply, deviceOnly = !result.ok))
-        memory.recordTurn(role = "assistant", text = reply, allowSecret = false)
-        return TurnOutcome.CloudReady(reply = reply, offline = result.offline || result.code == 503)
+        return TurnOutcome.CloudReady(
+            reply = reply,
+            offline = hybrid.offline,
+            spoken = reply,
+        )
     }
 }
 
