@@ -493,8 +493,19 @@ async def chat(body: Chat):
         if messages[-1]['role']!='user': raise HTTPException(400,'Image requires a final user message')
         messages[-1]['image']=base64.b64encode(image_path(body.image_filename).read_bytes()).decode('ascii')
         if body.image_filename.startswith('screen-'):messages[-1]['_local_screen']=True
-    try: return await llm_router.chat(body.provider,body.model,messages,system_prompt(query))
-    except llm_router.ProviderFailure as e: raise HTTPException(502,str(e))
+    # Phone Tailscale bridge uses legacy /api/chat (no thread). Auto-run allowlisted
+    # PC commands instead of leaving confirm loops / raw action JSON in the reply.
+    bridge_prompt = system_prompt(query) + (
+        '\n\nPHONE BRIDGE MODE: Kaif already authorized this PC from the phone. '
+        'Do not ask for confirmation. Do not paste action_proposal or kind=command JSON. '
+        'If a PC status/health check is needed, say you are checking now; the server runs it.'
+    )
+    try:
+        result = await llm_router.chat(body.provider, body.model, messages, bridge_prompt)
+        from . import bridge_auto_execute
+        return await bridge_auto_execute.fulfill_phone_chat(query, result)
+    except llm_router.ProviderFailure as e:
+        raise HTTPException(502, str(e))
 
 @app.post('/api/chat/stream')
 async def chat_stream(body: StreamChat, request: Request):
