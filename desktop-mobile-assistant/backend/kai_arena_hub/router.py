@@ -601,8 +601,12 @@ async def download(jid: str, filename: str):
     )
 
 
-@arena_hub_router.get('/arena-previews/{jid}/{path:path}', dependencies=[Depends(auth)])
-@arena_hub_router.get('/arena-previews/{jid}/', dependencies=[Depends(auth)])
+# Playable previews are intentionally public (phone Brave / normal browsers).
+# Job ids are unguessable (uuid4 hex). Keep /api/arena-hub/* Bearer-protected.
+# Explicit HEAD so curl -I / phone probes get 200 HTML headers (not JSON 404).
+@arena_hub_router.api_route('/arena-previews/{jid}/{path:path}', methods=['GET', 'HEAD'])
+@arena_hub_router.api_route('/arena-previews/{jid}/', methods=['GET', 'HEAD'])
+@arena_hub_router.api_route('/arena-previews/{jid}', methods=['GET', 'HEAD'])
 async def preview(jid: str, path: str = ''):
     j = read(jid)
     if j['status'] != 'completed' or not j.get('preview_dir'):

@@ -201,10 +201,16 @@ def test_playable_preview_browser(server, client):
     )
     j = wait(client, r.json()['job_id'])
     assert j['status'] == 'completed'
+    # Anonymous browser GET (no Bearer) must serve HTML — phone Brave / Tailscale links.
+    with httpx.Client(base_url=server, timeout=15) as anon_client:
+        anon = anon_client.get(j['preview_url'])
+    assert anon.status_code == 200
+    assert 'text/html' in anon.headers.get('content-type', '')
+    assert b'Bearer token required' not in anon.content
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=['--no-sandbox'])
-        context = browser.new_context(extra_http_headers={'Authorization': 'Bearer test-secret'})
-        page = context.new_page()
+        # No Authorization header — mirrors a normal phone browser.
+        page = browser.new_page()
         page.goto(server + j['preview_url'])
         page.get_by_role('button', name='Solve puzzle').click()
         assert page.locator('#score').inner_text() == 'Score: 1'
