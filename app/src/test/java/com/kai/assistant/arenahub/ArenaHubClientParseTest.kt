@@ -1,0 +1,62 @@
+package com.kai.assistant.arenahub
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ArenaHubClientParseTest {
+
+    @Test
+    fun stageAliases() {
+        assertEquals(ArenaStage.Researching, ArenaStage.fromApi("researching"))
+        assertEquals(ArenaStage.RunningArena, ArenaStage.fromApi("running-arena"))
+        assertEquals(ArenaStage.NeedsCaptcha, ArenaStage.fromApi("needs_captcha"))
+        assertEquals(ArenaStage.Downloading, ArenaStage.fromApi("packaging"))
+        assertEquals(ArenaStage.Completed, ArenaStage.fromApi("done"))
+    }
+
+    @Test
+    fun modalityAliases() {
+        assertEquals(ArenaModality.App, ArenaModality.fromApi("game"))
+        assertEquals(ArenaModality.Video, ArenaModality.fromApi("mp4"))
+        assertEquals(ArenaModality.Image, ArenaModality.fromApi("picture"))
+        assertEquals(ArenaModality.Auto, ArenaModality.fromApi(null))
+    }
+
+    @Test
+    fun friendlyErrorStripsJsonBlobs() {
+        assertEquals("Arena Hub request failed", ArenaHubClient.friendlyError("""{"detail":"nope"}"""))
+        assertEquals("PC offline", ArenaHubClient.friendlyError("PC offline"))
+        assertEquals("Arena Hub unreachable", ArenaHubClient.friendlyError("  "))
+    }
+
+    @Test
+    fun parseUrlsFromArrayAndObjects() {
+        val arr = JSONArray()
+            .put("https://kaif.tail1a52c8.ts.net/a.png")
+            .put(JSONObject().put("url", "https://kaif.tail1a52c8.ts.net/b.png"))
+            .put("not-a-url")
+        val urls = ArenaHubClient.parseUrls(arr)
+        assertEquals(2, urls.size)
+        assertTrue(urls[0].endsWith("a.png"))
+        assertTrue(urls[1].endsWith("b.png"))
+    }
+
+    @Test
+    fun firstStringReadsAliases() {
+        val obj = JSONObject().put("job_id", "abc123").put("status", "researching")
+        assertEquals("abc123", ArenaHubClient.firstString(obj, "id", "job_id"))
+        assertEquals("researching", ArenaHubClient.firstString(obj, "stage", "status"))
+        assertEquals("", ArenaHubClient.firstString(obj, "missing"))
+    }
+
+    @Test
+    fun terminalAndActiveFlags() {
+        assertTrue(ArenaStage.Completed.isTerminal)
+        assertTrue(ArenaStage.NeedsCaptcha.isActive)
+        assertFalse(ArenaStage.Researching.isTerminal)
+    }
+}

@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.kai.assistant.arenahub.ArenaStudioCard
 import com.kai.assistant.books.BooksStore
 import com.kai.assistant.books.toJson
 import com.kai.assistant.pcbridge.PcBridgeClient
@@ -33,7 +34,7 @@ import org.json.JSONObject
 
 /**
  * Ultimate Hub: Vision / Ambient / Calendar·Reels·Life OS shortcuts, PC Control,
- * System Doctor, and KGN books sync — all over the Tailscale PC bridge.
+ * System Doctor, Arena Studio, and KGN books sync — all over the Tailscale PC bridge.
  */
 @Composable
 fun UltimateHubScreen(
@@ -167,6 +168,8 @@ fun UltimateHubScreen(
         if (syncText.isNotBlank()) {
             Text(syncText, style = MaterialTheme.typography.bodySmall)
         }
+
+        ArenaStudioCard(prefs = prefs)
 
         Text("Modules", style = MaterialTheme.typography.titleMedium)
         OutlinedButton(onClick = onOpenDriving, modifier = Modifier.fillMaxWidth()) {

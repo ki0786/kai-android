@@ -1,5 +1,6 @@
 package com.kai.assistant.tools
 
+import com.kai.assistant.arenahub.ArenaModality
 import com.kai.assistant.books.BooksAction
 
 /**
@@ -159,6 +160,15 @@ sealed class LocalCommand {
 
     /** A business-books entry or summary. Kept on the phone. Does not pay or message anyone. */
     data class Books(val action: BooksAction) : LocalCommand()
+
+    /**
+     * Queue a Multi-Modal Arena Hub job on the PC bridge immediately.
+     * Spoken/chat replies stay human — never dump raw JSON.
+     */
+    data class ArenaHubLaunch(
+        val idea: String,
+        val modality: ArenaModality = ArenaModality.Auto,
+    ) : LocalCommand()
 }
 
 enum class SettingsSection(val label: String) {
@@ -220,7 +230,8 @@ fun LocalCommand.staysOnDevice(): Boolean =
         this is LocalCommand.SearchYouTube ||
         this is LocalCommand.OpenMaps ||
         this is LocalCommand.OpenCamera ||
-        this is LocalCommand.Books
+        this is LocalCommand.Books ||
+        this is LocalCommand.ArenaHubLaunch
 
 fun LocalCommand.needsNotification(): Boolean = when (this) {
     is LocalCommand.StartTimer,
