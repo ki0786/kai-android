@@ -62,6 +62,7 @@ async def _notify_captcha(job_id: str) -> None:
     try:
         from backend import telegram_bot
 
+        # send()/call() no-op when PYTEST_CURRENT_TEST / KAI_SUPPRESS_TELEGRAM set.
         if telegram_bot.configured() and not __import__('backend.tools', fromlist=['tools']).tools.stopped:
             await telegram_bot.send(
                 f'Arena Hub needs CAPTCHA/login for job {job_id}. '

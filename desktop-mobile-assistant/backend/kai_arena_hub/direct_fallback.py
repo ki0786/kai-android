@@ -11,11 +11,13 @@ from pathlib import Path
 
 log = logging.getLogger('kai.arena_hub.direct_fallback')
 
-# Prefer env model, then known-good Flash ids if the configured id is wrong.
+# Prefer env model, then current Flash ids (2.x ids are retired for new keys).
 _MODEL_FALLBACKS = (
-    'gemini-2.5-flash',
-    'gemini-2.0-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-3-flash-preview',
     'gemini-flash-latest',
+    'gemini-2.5-flash',
 )
 
 

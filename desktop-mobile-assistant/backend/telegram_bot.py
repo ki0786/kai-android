@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import shutil
@@ -21,9 +22,18 @@ workers=set()
 
 class BotError(Exception): pass
 
-def configured():
-    return bool(config.TELEGRAM_BOT_ENABLED and re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+',config.TELEGRAM_BOT_TOKEN) and config.TELEGRAM_CHAT_ID.isdigit() and (not config.TELEGRAM_ALLOWED_USER_ID or config.TELEGRAM_ALLOWED_USER_ID.isdigit()))
+def notifications_suppressed():
+    """Block real Telegram during pytest/unittest and explicit suppress flag."""
+    return bool(
+        os.environ.get('PYTEST_CURRENT_TEST')
+        or os.environ.get('KAI_SUPPRESS_TELEGRAM') == '1'
+        or os.environ.get('ARENA_SUPPRESS_NOTIFICATIONS') == '1'
+    )
 
+def configured():
+    # Do not fold suppress into configured() — unit tests patch token/enabled and still
+    # expect configured() True; call()/send() no-op when suppressed.
+    return bool(config.TELEGRAM_BOT_ENABLED and re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+',config.TELEGRAM_BOT_TOKEN) and config.TELEGRAM_CHAT_ID.isdigit() and (not config.TELEGRAM_ALLOWED_USER_ID or config.TELEGRAM_ALLOWED_USER_ID.isdigit()))
 def authorized(message, sender=None):
     if not isinstance(message,dict):return False
     chat=message.get('chat') or {}; sender=sender if sender is not None else message.get('from') or {}
@@ -36,6 +46,8 @@ def api_url(method):
     return 'https://api.telegram.org/bot'+config.TELEGRAM_BOT_TOKEN+'/'+method
 
 async def call(method,payload=None,files=None,timeout=35):
+    if notifications_suppressed():
+        return {'ok': True, 'suppressed': True, 'method': method}
     try:
         async with httpx.AsyncClient(timeout=timeout,follow_redirects=False) as client:
             if files:
@@ -62,6 +74,8 @@ def split_text(text,limit=3500):
     return parts or ['(empty response)']
 
 async def send(text,markup=None):
+    if notifications_suppressed():
+        return
     for i,chunk in enumerate(split_text(text)):
         payload={'chat_id':config.TELEGRAM_CHAT_ID,'text':chunk,'disable_web_page_preview':True}
         if markup and i==0:payload['reply_markup']=markup
@@ -69,6 +83,13 @@ async def send(text,markup=None):
 
 def buttons(rows):
     return {'inline_keyboard':[[{'text':label,'callback_data':data} for label,data in row] for row in rows]}
+
+def url_buttons(rows):
+    """Inline keyboard with https URL buttons (not callback_data)."""
+    keyboard=[]
+    for row in rows:
+        keyboard.append([{'text':str(label),'url':str(url)} for label,url in row if str(url).startswith(('http://','https://'))])
+    return {'inline_keyboard':[r for r in keyboard if r]}
 
 def short(id):return id[:16]
 def resolve(prefix,ids):

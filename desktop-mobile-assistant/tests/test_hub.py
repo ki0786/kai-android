@@ -33,6 +33,10 @@ def server(tmp_path_factory):
         ACCESS_TOKEN='test-secret',
         PUBLIC_BASE_URL='http://127.0.0.1:' + str(port),
         PYTHONPATH=str(ROOT) + os.pathsep + env.get('PYTHONPATH', ''),
+        # Never spam the real Telegram bot from ephemeral pytest ports.
+        KAI_SUPPRESS_TELEGRAM='1',
+        ARENA_SUPPRESS_NOTIFICATIONS='1',
+        TELEGRAM_BOT_ENABLED='0',
     )
     # Empty (not absent): load_dotenv must not re-inject the machine .env key.
     env['GEMINI_API_KEY'] = ''
@@ -235,3 +239,76 @@ def test_download_denies_unlisted(client):
     r = client.post('/api/arena-hub/jobs', json={'idea': 'Research', 'mode': 'text', 'execution_mode': 'direct_api'})
     j = wait(client, r.json()['job_id'])
     assert client.get(f"/api/arena-hub/jobs/{j['id']}/download/manifest.json").status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_telegram_complete_uses_public_base_url(tmp_path, monkeypatch):
+    """Telegram preview/download links must use PUBLIC_BASE_URL https host, not 127.0.0.1."""
+    import zipfile
+    from unittest.mock import AsyncMock
+
+    from backend import telegram_bot, tools
+    from backend.kai_arena_hub import router as hub
+
+    monkeypatch.setenv('PUBLIC_BASE_URL', 'https://kaif.tail1a52c8.ts.net')
+    monkeypatch.setenv('KAI_SUPPRESS_TELEGRAM', '0')
+    monkeypatch.delenv('PYTEST_CURRENT_TEST', raising=False)
+    monkeypatch.setattr(hub, 'root', lambda: tmp_path)
+    (tmp_path / 'arena_jobs').mkdir(parents=True)
+
+    jid = 'abcdef0123456789abcdef0123456789'
+    job_dir = tmp_path / 'arena_jobs' / f'{jid}_puzzle'
+    preview = job_dir / 'preview'
+    preview.mkdir(parents=True)
+    (preview / 'index.html').write_text('<html><body>puzzle</body></html>', encoding='utf-8')
+    with zipfile.ZipFile(job_dir / 'app.zip', 'w') as z:
+        z.writestr('index.html', '<html><body>puzzle</body></html>')
+
+    job = {
+        'id': jid,
+        'job_id': jid,
+        'idea': 'build a puzzle',
+        'slug': 'puzzle',
+        'mode': 'agent',
+        'status': 'completed',
+        'stage': 'completed',
+        'preview_dir': 'preview',
+        'preview_url': f'/arena-previews/{jid}/',
+        'files': ['app.zip'],
+        'logs': [],
+    }
+
+    sent = []
+    calls = []
+
+    async def fake_send(text, markup=None):
+        sent.append({'text': text, 'markup': markup})
+
+    async def fake_call(method, payload=None, files=None, timeout=35):
+        calls.append({'method': method, 'payload': payload, 'has_files': bool(files)})
+        return {'ok': True}
+
+    monkeypatch.setattr(telegram_bot, 'notifications_suppressed', lambda: False)
+    monkeypatch.setattr(telegram_bot, 'configured', lambda: True)
+    monkeypatch.setattr(telegram_bot, 'send', fake_send)
+    monkeypatch.setattr(telegram_bot, 'call', fake_call)
+    monkeypatch.setattr(tools, 'stopped', False)
+
+    await hub._telegram_complete(job)
+
+    assert sent, 'expected a Telegram message'
+    text = sent[0]['text']
+    preview_url = f'https://kaif.tail1a52c8.ts.net/arena-previews/{jid}/'
+    assert preview_url in text
+    assert '127.0.0.1' not in text
+    assert jid in text  # full job id, not truncated in the URL line
+    markup = sent[0]['markup']
+    assert markup and markup['inline_keyboard'][0][0]['url'] == preview_url
+    assert markup['inline_keyboard'][0][0]['text'] == '▶ Open Live Preview'
+    assert any(c['method'] == 'sendDocument' for c in calls)
+
+
+def test_telegram_suppressed_during_pytest():
+    from backend import telegram_bot
+
+    assert telegram_bot.notifications_suppressed() is True

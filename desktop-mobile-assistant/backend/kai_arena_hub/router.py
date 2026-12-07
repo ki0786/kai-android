@@ -94,7 +94,11 @@ def store(j: dict) -> None:
 
 
 def _public_base() -> str:
-    return _preview_base() or 'https://kaif.tail1a52c8.ts.net'
+    """Absolute links for API clients / Telegram. Prefer PUBLIC_BASE_URL always."""
+    base = (_preview_base() or '').rstrip('/')
+    if base:
+        return base
+    return 'https://kaif.tail1a52c8.ts.net'
 
 
 def enrich_job(j: dict) -> dict:
@@ -253,42 +257,99 @@ def _preview_base() -> str:
         return os.getenv('PUBLIC_BASE_URL', '').rstrip('/')
 
 
-async def _telegram_complete(j: dict) -> None:
-    """Notify owner with preview URL and attach first downloadable artifact when possible."""
-    try:
-        from backend import telegram_bot, tools
+def _telegram_public_base() -> str:
+    """Always prefer PUBLIC_BASE_URL (never request.base_url / localhost when set)."""
+    base = (_preview_base() or '').rstrip('/')
+    if base and '127.0.0.1' not in base and 'localhost' not in base.lower():
+        return base
+    # If PUBLIC_BASE_URL is missing or accidentally local, keep Tailscale default for phone links.
+    configured = (os.getenv('PUBLIC_BASE_URL') or '').rstrip('/')
+    if configured and '127.0.0.1' not in configured and 'localhost' not in configured.lower():
+        return configured
+    return 'https://kaif.tail1a52c8.ts.net'
 
+
+async def _telegram_complete(j: dict) -> None:
+    """Notify owner with full Tailscale preview URL, Open button, and media under 50MB."""
+    try:
+        from backend import config, telegram_bot, tools
+
+        if telegram_bot.notifications_suppressed():
+            return
         if not telegram_bot.configured() or tools.stopped:
             return
-        base = _preview_base() or 'https://kaif.tail1a52c8.ts.net'
-        preview = j.get('preview_url') or ''
-        if preview.startswith('/'):
-            preview = base + preview
-        elif j.get('mode') == 'agent' and j.get('status') == 'completed':
-            preview = f"{base}/arena-previews/{j['id']}/"
+        if j.get('status') != 'completed':
+            # Still notify failures with idea + error, no broken preview button.
+            err = (j.get('error') or j.get('message') or '')[:300]
+            await telegram_bot.send(
+                f"Arena Hub {j.get('status')}: {j.get('idea', '')[:180]}\n"
+                f"Job: {j.get('id')}\n{err}"
+            )
+            return
+
+        base = _telegram_public_base()
+        jid = str(j.get('id') or j.get('job_id') or '')
+        preview = f'{base}/arena-previews/{jid}/' if j.get('preview_dir') else ''
+        # Absolute download links for Telegram text (full job id, never truncated).
+        file_links = []
+        for name in j.get('files') or []:
+            file_links.append(f'{base}/api/arena-hub/jobs/{jid}/download/{name}')
+
         lines = [
-            f"Arena Hub job {j['id'][:12]}… {j.get('status')}: {j.get('idea', '')[:180]}",
-            f"Mode: {j.get('mode')} · stage: {j.get('stage')}",
+            f"Arena Hub completed: {j.get('idea', '')[:180]}",
+            f"Mode: {j.get('mode')} · job: {jid}",
         ]
         if preview:
-            lines.append('Preview: ' + preview)
-        if j.get('files'):
-            lines.append('Files: ' + ', '.join(j['files'][:6]))
-        await telegram_bot.send('\n'.join(lines))
+            lines.append('Preview (full URL):')
+            lines.append(preview)
+        if file_links:
+            lines.append('Download:')
+            lines.extend(file_links[:4])
+
+        markup = None
+        if preview:
+            markup = telegram_bot.url_buttons([[('▶ Open Live Preview', preview)]])
+        await telegram_bot.send('\n'.join(lines), markup)
+
+        chat_id = config.TELEGRAM_CHAT_ID
+        limit = 50 * 1024 * 1024
         for name in j.get('files') or []:
             path = folder(j) / name
             if not path.is_file():
                 continue
-            # Skip huge archives for Telegram (Bot API ~50 MiB practical limit).
-            if path.stat().st_size > 45 * 1024 * 1024:
+            size = path.stat().st_size
+            if size <= 0 or size > limit:
                 continue
+            lower = name.lower()
             with path.open('rb') as f:
-                await telegram_bot.call(
-                    'sendDocument',
-                    {'chat_id': __import__('backend.config', fromlist=['config']).config.TELEGRAM_CHAT_ID},
-                    files={'document': (path.name, f, 'application/octet-stream')},
-                    timeout=60,
-                )
+                if lower.endswith(('.png', '.jpg', '.jpeg', '.webp')):
+                    await telegram_bot.call(
+                        'sendPhoto',
+                        {'chat_id': chat_id, 'caption': f'Arena image · {jid}'},
+                        files={'photo': (path.name, f, mimetypes.guess_type(name)[0] or 'image/png')},
+                        timeout=60,
+                    )
+                elif lower.endswith('.mp4'):
+                    await telegram_bot.call(
+                        'sendVideo',
+                        {'chat_id': chat_id, 'caption': f'Arena video · {jid}'},
+                        files={'video': (path.name, f, 'video/mp4')},
+                        timeout=120,
+                    )
+                elif lower.endswith('.zip') or j.get('mode') == 'agent':
+                    await telegram_bot.call(
+                        'sendDocument',
+                        {'chat_id': chat_id, 'caption': f'Arena package · {jid}'},
+                        files={'document': (path.name, f, 'application/zip')},
+                        timeout=60,
+                    )
+                else:
+                    await telegram_bot.call(
+                        'sendDocument',
+                        {'chat_id': chat_id, 'caption': f'Arena file · {jid}'},
+                        files={'document': (path.name, f, mimetypes.guess_type(name)[0] or 'application/octet-stream')},
+                        timeout=60,
+                    )
             break
     except Exception:
         pass
