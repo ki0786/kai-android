@@ -4,13 +4,32 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+import logging
 import os
 import zipfile
 from pathlib import Path
 
+log = logging.getLogger('kai.arena_hub.direct_fallback')
+
+# Prefer env model, then known-good Flash ids if the configured id is wrong.
+_MODEL_FALLBACKS = (
+    'gemini-2.5-flash',
+    'gemini-2.0-flash',
+    'gemini-flash-latest',
+)
+
 
 def _gemini_key() -> str:
     return (os.getenv('GEMINI_API_KEY') or '').strip()
+
+
+def _model_candidates() -> list[str]:
+    primary = (os.getenv('GEMINI_MODEL') or 'gemini-2.5-flash').strip()
+    out: list[str] = []
+    for name in (primary, *_MODEL_FALLBACKS):
+        if name and name not in out:
+            out.append(name)
+    return out
 
 
 def _offline_body(job: dict, mode: str) -> str:
@@ -34,6 +53,31 @@ def _offline_body(job: dict, mode: str) -> str:
     )
 
 
+def _generate_with_gemini(key: str, prompt: str) -> str:
+    from google import genai
+
+    client = genai.Client(api_key=key)
+    last_err: Exception | None = None
+    for model in _model_candidates():
+        try:
+            result = client.models.generate_content(model=model, contents=prompt)
+            body = (result.text or '').strip()
+            if body.startswith('```'):
+                lines = body.splitlines()
+                # Drop opening fence and optional closing fence.
+                body = '\n'.join(lines[1:] if not lines[-1].startswith('```') else lines[1:-1]).strip()
+            if not body:
+                raise RuntimeError(f'Empty response from Gemini model {model}')
+            if model != _model_candidates()[0]:
+                log.info('Gemini succeeded with fallback model %s', model)
+            return body
+        except Exception as e:
+            last_err = e
+            log.warning('Gemini model %s failed: %s', model, e)
+            continue
+    raise RuntimeError(f'Gemini direct generation failed: {last_err}') from last_err
+
+
 async def execute(job, folder):
     mode = job['mode']
     idea = job['idea']
@@ -44,30 +88,20 @@ async def execute(job, folder):
         )
     key = _gemini_key()
     if not key:
+        # Only ship the offline placeholder when no key is configured at all.
         body = _offline_body(job, mode)
     else:
-        try:
-            from google import genai
-
-            client = genai.Client(api_key=key)
-            prompt = job['arena_prompt'] + (
-                '\nReturn ONLY a complete, standalone HTML document with inline CSS and JavaScript.'
-                if mode == 'agent'
-                else '\nReturn a detailed Markdown report.'
-            )
-            result = await asyncio.to_thread(
-                client.models.generate_content,
-                model=os.getenv('GEMINI_MODEL', 'gemini-2.5-flash'),
-                contents=prompt,
-            )
-            body = (result.text or '').strip()
-            if body.startswith('```'):
-                body = '\n'.join(body.splitlines()[1:-1])
-            if not body:
-                raise RuntimeError('Empty response from Gemini')
-        except Exception:
-            # Invalid key / quota / network: never fail the job when offline starter works.
-            body = _offline_body(job, mode)
+        prompt = job['arena_prompt'] + (
+            '\nReturn ONLY a complete, standalone HTML document with inline CSS and JavaScript. '
+            'It must be a real playable interactive experience (not a placeholder or stub). '
+            'Include clear on-screen controls and a visible score or win state.'
+            if mode == 'agent'
+            else '\nReturn a detailed Markdown report.'
+        )
+        # Key is set: never silently substitute the offline starter — that misled phone previews.
+        body = await asyncio.to_thread(_generate_with_gemini, key, prompt)
+        if mode == 'agent' and 'Offline starter' in body and 'Configure GEMINI_API_KEY' in body:
+            raise RuntimeError('Gemini returned the offline placeholder text unexpectedly')
     if mode == 'agent':
         p = folder / 'app.zip'
         with zipfile.ZipFile(p, 'w', zipfile.ZIP_DEFLATED) as z:
