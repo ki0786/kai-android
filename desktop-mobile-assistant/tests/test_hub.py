@@ -1,0 +1,223 @@
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+import httpx
+import pytest
+
+from backend.kai_arena_hub.packager import extract_zip, safe_path
+from backend.kai_arena_hub.researcher import detect_mode, research
+from tests.mock_arena_server import PNG
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(scope='session')
+def server(tmp_path_factory):
+    sock = socket.socket()
+    sock.bind(('127.0.0.1', 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    base = f'http://127.0.0.1:{port}'
+    env = os.environ.copy()
+    env.update(
+        ARENA_DATA_DIR=str(tmp_path_factory.mktemp('data')),
+        MOCK_ARENA_BASE=base,
+        CAPTCHA_WAIT_SECONDS='0.4',
+        NOTIFICATION_WEBHOOK=base + '/mock/webhook',
+        ACCESS_TOKEN='test-secret',
+        PUBLIC_BASE_URL='http://127.0.0.1:' + str(port),
+        PYTHONPATH=str(ROOT) + os.pathsep + env.get('PYTHONPATH', ''),
+    )
+    # Empty (not absent): load_dotenv must not re-inject the machine .env key.
+    env['GEMINI_API_KEY'] = ''
+    proc = subprocess.Popen(
+        [sys.executable, '-m', 'uvicorn', 'tests.arena_hub_app:app', '--host', '127.0.0.1', '--port', str(port)],
+        env=env,
+        cwd=str(ROOT),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    for _ in range(100):
+        try:
+            if httpx.get(base + '/', timeout=0.2).status_code == 200:
+                break
+        except httpx.HTTPError:
+            time.sleep(0.1)
+    else:
+        proc.terminate()
+        pytest.fail('Server failed to start')
+    yield base
+    proc.terminate()
+    proc.wait(timeout=10)
+
+
+@pytest.fixture
+def client(server):
+    with httpx.Client(base_url=server, headers={'Authorization': 'Bearer test-secret'}, timeout=15) as c:
+        yield c
+
+
+def wait(c, jid, seconds=30):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        j = c.get('/api/arena-hub/jobs/' + jid).json()
+        if j['status'] in ('completed', 'failed', 'cancelled'):
+            return j
+        time.sleep(0.1)
+    pytest.fail('Job timed out')
+
+
+@pytest.mark.parametrize(
+    'idea,mode',
+    [
+        ('build a puzzle game', 'agent'),
+        ('cinematic video', 'video'),
+        ('studio photo', 'image'),
+        ('explain gravity', 'text'),
+    ],
+)
+def test_route_and_prompt(idea, mode, monkeypatch):
+    monkeypatch.delenv('GEMINI_API_KEY', raising=False)
+    r = research(idea)
+    assert detect_mode(idea) == mode == r['detected_mode']
+    assert idea in r['arena_prompt']
+    assert r['research_summary']
+    assert r['project_slug']
+    assert r['expected_artifact_type']
+
+
+@pytest.mark.parametrize(
+    'mode,extension',
+    [('agent', '.zip'), ('video', '.mp4'), ('image', '.png'), ('text', '.md')],
+)
+def test_mock_e2e(client, mode, extension):
+    r = client.post(
+        '/api/arena-hub/jobs',
+        data={'idea': 'Test ' + mode, 'mode': mode, 'execution_mode': 'mock', 'auto_fallback': 'false'},
+        files={'images[]': ('reference.png', PNG, 'image/png')},
+    )
+    assert r.status_code == 202, r.text
+    j = wait(client, r.json()['job_id'])
+    assert j['status'] == 'completed', j
+    assert j['arena_prompt'] and j['research_summary']
+    assert any(f.endswith(extension) for f in j['files'])
+    artifact = next(f for f in j['files'] if f.endswith(extension))
+    d = client.get(f"/api/arena-hub/jobs/{j['id']}/download/{artifact}")
+    assert d.status_code == 200 and len(d.content) > 10
+    observations = client.get('/mock-observations').json()['submissions']
+    assert any(x['mode'] == mode and 'Test ' + mode in x['prompt'] and x['uploads'] for x in observations)
+    if mode == 'agent':
+        p = client.get(j['preview_url'])
+        assert p.status_code == 200 and 'Color puzzle' in p.text
+        assert 'sandbox' in p.headers['content-security-policy']
+    if mode == 'video':
+        assert b'ftyp' in d.content[:16]
+    if mode == 'image':
+        assert d.content.startswith(b'\x89PNG')
+    if mode == 'text':
+        assert client.get(f"/api/arena-hub/jobs/{j['id']}/download/response.json").status_code == 200
+
+
+def test_captcha_webhook_fallback(client):
+    r = client.post(
+        '/api/arena-hub/jobs',
+        json={'idea': 'Build a game', 'mode': 'agent', 'execution_mode': 'mock', 'simulate_captcha': True},
+    )
+    j = wait(client, r.json()['job_id'])
+    assert j['status'] == 'completed', j
+    assert any(x['stage'] == 'needs_captcha' for x in j['logs'])
+    assert any('fallback' in x['message'] for x in j['logs'])
+    assert client.get(j['preview_url']).status_code == 200
+    assert any(x['job_id'] == j['id'] for x in client.get('/mock-observations').json()['alerts'])
+    assert client.get(f"/api/arena-hub/jobs/{j['id']}/download/captcha.png").status_code == 200
+
+
+def test_zip_slip(tmp_path):
+    z = tmp_path / 'bad.zip'
+    with zipfile.ZipFile(z, 'w') as out:
+        out.writestr('../escape', 'x')
+    with pytest.raises(ValueError):
+        extract_zip(z, tmp_path / 'unpacked')
+    with pytest.raises(ValueError):
+        safe_path(tmp_path, '../../evil')
+    # Windows-style absolute / drive / UNC style names
+    with pytest.raises(ValueError):
+        safe_path(tmp_path, 'C:/Windows/evil.txt')
+    with pytest.raises(ValueError):
+        safe_path(tmp_path, r'..\..\evil')
+    assert not (tmp_path / 'escape').exists()
+
+
+def test_auth_and_health(server, client):
+    assert httpx.get(server + '/api/arena-hub/health').status_code == 401
+    h = client.get('/api/arena-hub/health')
+    assert h.status_code == 200 and h.json()['sqlite'] == 'ok' and h.json()['playwright_available']
+    assert client.get('/api/arena-hub/jobs').status_code == 200
+    assert client.get('/api/arena-hub/selectors').status_code == 200
+
+
+def test_cancel(client):
+    r = client.post(
+        '/api/arena-hub/jobs',
+        json={'idea': 'Build a game', 'mode': 'agent', 'execution_mode': 'mock', 'simulate_captcha': True},
+    )
+    jid = r.json()['job_id']
+    c = client.post(f'/api/arena-hub/jobs/{jid}/cancel')
+    assert c.status_code == 200
+    j = wait(client, jid)
+    assert j['status'] == 'cancelled'
+
+
+def test_direct_text(client):
+    r = client.post('/api/arena-hub/jobs', json={'idea': 'Explain the moon', 'mode': 'text', 'execution_mode': 'direct_api'})
+    j = wait(client, r.json()['job_id'])
+    assert j['status'] == 'completed'
+    assert 'report.json' in j['files']
+
+
+def test_direct_media_truthful_failure(client):
+    r = client.post('/api/arena-hub/jobs', json={'idea': 'a photo', 'mode': 'image', 'execution_mode': 'direct_api'})
+    j = wait(client, r.json()['job_id'])
+    assert j['status'] == 'failed' and 'not configured' in j['error']
+
+
+def test_validation_and_not_found(client):
+    assert client.post('/api/arena-hub/jobs', json={'idea': '', 'mode': 'auto'}).status_code == 422
+    assert client.get('/api/arena-hub/jobs/nonexistent').status_code == 404
+
+
+def test_playable_preview_browser(server, client):
+    from playwright.sync_api import sync_playwright
+
+    r = client.post(
+        '/api/arena-hub/jobs',
+        json={'idea': 'A puzzle game', 'mode': 'agent', 'execution_mode': 'mock', 'auto_fallback': False},
+    )
+    j = wait(client, r.json()['job_id'])
+    assert j['status'] == 'completed'
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=['--no-sandbox'])
+        context = browser.new_context(extra_http_headers={'Authorization': 'Bearer test-secret'})
+        page = context.new_page()
+        page.goto(server + j['preview_url'])
+        page.get_by_role('button', name='Solve puzzle').click()
+        assert page.locator('#score').inner_text() == 'Score: 1'
+        browser.close()
+
+
+def test_resume_requires_challenge(client):
+    r = client.post('/api/arena-hub/jobs', json={'idea': 'Research', 'mode': 'text', 'execution_mode': 'direct_api'})
+    j = wait(client, r.json()['job_id'])
+    assert client.post(f"/api/arena-hub/jobs/{j['id']}/resume").status_code == 409
+
+
+def test_download_denies_unlisted(client):
+    r = client.post('/api/arena-hub/jobs', json={'idea': 'Research', 'mode': 'text', 'execution_mode': 'direct_api'})
+    j = wait(client, r.json()['job_id'])
+    assert client.get(f"/api/arena-hub/jobs/{j['id']}/download/manifest.json").status_code == 404
