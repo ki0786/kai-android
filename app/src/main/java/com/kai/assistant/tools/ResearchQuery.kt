@@ -99,6 +99,7 @@ private val researchPatterns = listOf(
     ),
     Regex("""^(?:please\s+)?(?:web|internet|online)\s+search(?:\s+for)?\s+(.+)$"""),
     Regex("""^(?:please\s+)?look\s+up\s+(.+?)\s+on\s+the\s+(?:web|internet)$"""),
+    Regex("""^(?:please\s+)?research\s+(.+)$"""),
     Regex("""^(?:please\s+)?search\s+for\s+(.+)$"""),
     Regex(
         """^(?:please\s+)?(?:what(?:'s| is)|whats)\s+(?:the\s+)?(?:latest\s+)?news(?:\s+(?:about|on)\s+(.+))?$""",

@@ -737,21 +737,24 @@ class AssistantTurnProcessor(
     }
 
     private suspend fun callResearch(query: String): TurnOutcome {
-        // When the PC bridge is configured, escalate research-style questions over Tailscale
-        // instead of hard-failing on a down LAN kai-backend (:8000).
+        // Prefer PC bridge /research (Gemini grounding + source URLs) when configured.
+        // Do not fall back to plain /api/chat — that answers without sources.
         if (pcPrefs.isConfigured()) {
-            val messages = listOf(
-                "system" to KAI_SYSTEM_PROMPT,
-                "user" to query,
-            )
-            val pc = pcBridge.chatEscalate(messages)
-            if (pc.ok && pc.reply.isNotBlank()) {
-                val reply = fixCantActReply(pc.reply)
+            val pc = withContext(Dispatchers.IO) {
+                pcBridge.research(query, SessionMessageStore.SESSION_ID)
+            }
+            val pcSources = pc.sources.map { src ->
+                com.kai.assistant.tools.ResearchSource(title = src.title, url = src.url)
+            }
+            val empty = pc.answer.isBlank() && pcSources.isEmpty()
+            if (pc.ok && !empty) {
+                val reply = formatResearchReply(pc.answer, pcSources)
+                val spoken = formatResearchSpoken(pc.answer, pcSources)
                 SessionMessageStore.add(
                     ChatMessage(role = MessageRole.Assistant, text = reply, deviceOnly = false),
                 )
                 memory.recordTurn(role = "assistant", text = reply, allowSecret = false)
-                return TurnOutcome.CloudReady(reply = reply, offline = false, spoken = reply)
+                return TurnOutcome.CloudReady(reply = reply, offline = false, spoken = spoken)
             }
         }
         brainOfflineOrNull()?.let { return it }

@@ -637,6 +637,8 @@ object BooksUtterance {
     private fun vendor(text: String, now: ZonedDateTime): BooksAction? {
         val patterns = listOf(
             Regex("""^i\s+owe\s+(?:the\s+)?(?<party>.+?)\s+$AMOUNT(?:\s+due\s+on\s+(?:the\s+)?$DAY)?$"""),
+            Regex("""^(?:owe|owing)\s+(?:the\s+)?(?:supplier|vendor)\s+(?<party>.+?)\s+$AMOUNT(?:\s+due\s+on\s+(?:the\s+)?$DAY)?$"""),
+            Regex("""^(?:supplier|vendor)\s+(?<party>.+?)\s+(?:is\s+)?owed\s+$AMOUNT(?:\s+due\s+on\s+(?:the\s+)?$DAY)?$"""),
             Regex("""^vendor\s+payment\s+$AMOUNT\s+to\s+(?:the\s+)?(?<party>.+?)(?:\s+due\s+on\s+(?:the\s+)?$DAY)?$"""),
             Regex("""^vendor\s+(?:payment\s+)?(?:due\s+)?(?:to\s+)?(?<party>.+?)\s+$AMOUNT(?:\s+due\s+on\s+(?:the\s+)?$DAY)?$"""),
         )
