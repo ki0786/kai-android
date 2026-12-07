@@ -49,6 +49,7 @@ class SilentRingerTest {
         }
         assertEquals(LocalCommand.SilencePhone, router.match("silent my phone")!!.command)
         assertEquals(LocalCommand.SilencePhone, router.match("turn on silent mode")!!.command)
+        assertEquals(LocalCommand.SilencePhone, router.match("silent mode on")!!.command)
         assertEquals(LocalCommand.SetVolume(0), router.match("mute")!!.command)
         assertEquals(LocalCommand.SetDoNotDisturb(true), router.match("turn on do not disturb")!!.command)
         assertEquals(LocalCommand.SetDoNotDisturb(false), router.match("turn off dnd")!!.command)
@@ -64,6 +65,13 @@ class SilentRingerTest {
             "unsilent",
             "normal mode",
             "ring my phone",
+            "unmute the phone",
+            "unmute my phone",
+            "unmute phone",
+            "turn ringer back on",
+            "turn the ringer back on",
+            "turn the ringer on",
+            "ringer on",
         )
         for (phrase in phrases) {
             val match = router.match(phrase)
