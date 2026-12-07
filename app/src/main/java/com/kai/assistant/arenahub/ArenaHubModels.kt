@@ -88,8 +88,25 @@ data class ArenaJobSnapshot(
     val videoUrl: String? = null,
     val imageUrls: List<String> = emptyList(),
     val zipUrl: String? = null,
+    val textUrl: String? = null,
     val error: String? = null,
 ) {
+    /** True when this job is an interactive app/game package (not md/json-only). */
+    val isPlayableApp: Boolean
+        get() = modality == ArenaModality.App ||
+            (!zipUrl.isNullOrBlank() && zipUrl.contains(".zip", ignoreCase = true))
+
+    fun previewButtonLabel(): String = when {
+        modality == ArenaModality.Text || (!textUrl.isNullOrBlank() && !isPlayableApp && imageUrls.isEmpty() && videoUrl.isNullOrBlank()) ->
+            "Open text preview"
+        modality == ArenaModality.Image || (imageUrls.isNotEmpty() && !isPlayableApp) ->
+            "Open image preview"
+        modality == ArenaModality.Video || (!videoUrl.isNullOrBlank() && !isPlayableApp) ->
+            "Open video preview"
+        isPlayableApp -> "Open Playable Preview"
+        else -> "Open preview"
+    }
+
     fun spokenStatus(): String {
         val detail = message.ifBlank {
             when (stage) {

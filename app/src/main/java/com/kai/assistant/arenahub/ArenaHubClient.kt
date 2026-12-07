@@ -220,11 +220,19 @@ class ArenaHubClient(
         val message = firstString(src, "message", "status_text", "detail", "summary")
         val error = firstString(src, "error", "failure", "fail_reason").ifBlank { null }
         // Prefer absolute playable_url; relative preview_url is same-origin only.
+        // Always fall back to public /arena-previews/{id}/ — never Bearer /api/.../download.
         val preview = firstUrl(src, "playable_url", "playable")
             ?: absoluteOrNull(firstString(src, "preview_url", "preview"))
             ?: previewUrlFor(jobId)
         val video = firstUrl(src, "video_url", "mp4_url", "video", "mp4")
-        val zip = firstUrl(src, "zip_url", "package_url", "download_url", "zip")
+        // Do not treat download_url as zip — text jobs used to put response.md there.
+        val zipCandidate = firstUrl(src, "zip_url", "package_url", "zip")
+            ?: firstUrl(src, "download_url")?.takeIf { it.contains(".zip", ignoreCase = true) }
+        val zip = zipCandidate?.takeIf { it.contains(".zip", ignoreCase = true) }
+        val text = firstUrl(src, "text_url", "response_url")
+            ?: firstUrl(src, "download_url")?.takeIf {
+                it.contains(".md", ignoreCase = true) || it.contains("response", ignoreCase = true)
+            }
         val images = parseUrls(src.opt("image_urls")).ifEmpty {
             parseUrls(src.opt("images"))
         }.ifEmpty {
@@ -240,6 +248,7 @@ class ArenaHubClient(
             videoUrl = video,
             imageUrls = images,
             zipUrl = zip,
+            textUrl = text,
             error = error,
         )
     }

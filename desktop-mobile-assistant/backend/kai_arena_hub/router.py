@@ -107,6 +107,9 @@ def enrich_job(j: dict) -> dict:
     Keep `preview_url` path-absolute (`/arena-previews/...`) so local tests and
     same-origin clients work; expose `playable_url` as an https absolute URL for
     the phone (ArenaHubClient.firstUrl only accepts http/https).
+
+    Never put Bearer-only md/json download links in download_url/zip_url — phone
+    browsers open those without a token and get Authentication required.
     """
     out = dict(j)
     jid = out.get('id') or out.get('job_id') or ''
@@ -114,17 +117,23 @@ def enrich_job(j: dict) -> dict:
     mode = out.get('mode') or out.get('detected_mode') or 'auto'
     out['modality'] = 'app' if mode == 'agent' else mode
     out.setdefault('stage', out.get('status') or 'queued')
-    if out.get('preview_dir') and out.get('status') == 'completed':
+    files = list(out.get('files') or [])
+    viewable = any(
+        str(name).lower().endswith(('.md', '.png', '.jpg', '.jpeg', '.webp', '.mp4', '.zip', '.html'))
+        for name in files
+    )
+    if out.get('status') == 'completed' and (out.get('preview_dir') or viewable):
         rel = f'/arena-previews/{jid}/'
         out['preview_url'] = rel
         out['playable_url'] = base + rel
     elif out.get('preview_url') and str(out['preview_url']).startswith('/'):
         out['playable_url'] = base + out['preview_url']
-    files = list(out.get('files') or [])
     out['zip_url'] = None
     out['video_url'] = None
     out['image_url'] = None
     out['image_urls'] = []
+    out['text_url'] = None
+    out['response_url'] = None
     out['download_url'] = None
     for name in files:
         lower = name.lower()
@@ -136,13 +145,13 @@ def enrich_job(j: dict) -> dict:
         elif lower.endswith('.mp4'):
             out['video_url'] = url
             out['mp4_url'] = url
-            out['download_url'] = out.get('download_url') or url
         elif lower.endswith(('.png', '.jpg', '.jpeg', '.webp')):
             out['image_urls'].append(url)
             out['image_url'] = out['image_urls'][0]
-            out['download_url'] = out.get('download_url') or url
-        elif lower.endswith(('.md', '.json')):
-            out['download_url'] = out.get('download_url') or url
+        elif lower.endswith('.md'):
+            out['text_url'] = out.get('text_url') or url
+            out['response_url'] = out['text_url']
+        # .json stays listed in files only — not a phone zip/download shortcut
     logs = out.get('logs') or []
     if logs:
         last = logs[-1]
@@ -289,26 +298,36 @@ async def _telegram_complete(j: dict) -> None:
 
         base = _telegram_public_base()
         jid = str(j.get('id') or j.get('job_id') or '')
-        preview = f'{base}/arena-previews/{jid}/' if j.get('preview_dir') else ''
-        # Absolute download links for Telegram text (full job id, never truncated).
+        # Always prefer public /arena-previews (HTML), never Bearer-only /api download as Open.
+        preview = f'{base}/arena-previews/{jid}/' if (j.get('preview_dir') or j.get('files')) else ''
+        mode = (j.get('mode') or '').lower()
+        open_label = {
+            'text': '▶ Open Text Preview',
+            'image': '▶ Open Image Preview',
+            'video': '▶ Open Video Preview',
+            'agent': '▶ Open Live Preview',
+        }.get(mode, '▶ Open Preview')
+        # Optional authenticated artifact links for PC clients (phone uses public preview).
         file_links = []
         for name in j.get('files') or []:
-            file_links.append(f'{base}/api/arena-hub/jobs/{jid}/download/{name}')
+            lower = str(name).lower()
+            if lower.endswith(('.zip', '.mp4', '.png', '.jpg', '.jpeg', '.webp')):
+                file_links.append(f'{base}/api/arena-hub/jobs/{jid}/download/{name}')
 
         lines = [
             f"Arena Hub completed: {j.get('idea', '')[:180]}",
             f"Mode: {j.get('mode')} · job: {jid}",
         ]
         if preview:
-            lines.append('Preview (full URL):')
+            lines.append('Preview (public, full URL):')
             lines.append(preview)
         if file_links:
-            lines.append('Download:')
+            lines.append('Authenticated download (PC / app with token):')
             lines.extend(file_links[:4])
 
         markup = None
         if preview:
-            markup = telegram_bot.url_buttons([[('▶ Open Live Preview', preview)]])
+            markup = telegram_bot.url_buttons([[(open_label, preview)]])
         await telegram_bot.send('\n'.join(lines), markup)
 
         chat_id = config.TELEGRAM_CHAT_ID
@@ -402,12 +421,18 @@ async def run(jid: str):
         await update(jid, 'packaging', 'Validating and packaging artifacts.', status='running')
         j = read(jid)
         j['files'] = files
-        if j['mode'] == 'agent':
-            packager.extract_zip(folder(j) / files[0], folder(j) / 'preview')
+        if j['mode'] == 'agent' and files:
+            zip_name = next((f for f in files if str(f).lower().endswith('.zip')), files[0])
+            packager.extract_zip(folder(j) / zip_name, folder(j) / 'preview')
             entry = packager.find_preview(folder(j) / 'preview')
             if entry:
                 j['preview_dir'] = str(entry.relative_to(folder(j)))
                 j['preview_url'] = f'/arena-previews/{jid}/'
+        # Text / image / video (and agent without index): public HTML under /arena-previews/.
+        preview_rel = packager.ensure_public_preview(folder(j), j)
+        if preview_rel:
+            j['preview_dir'] = preview_rel
+            j['preview_url'] = f'/arena-previews/{jid}/'
         store(j)
         await update(jid, 'completed', 'Job completed.', status='completed')
         j = read(jid)
@@ -698,7 +723,20 @@ async def preview(jid: str, path: str = ''):
                 'job ids are 32 hex characters.',
             )
         raise
-    if j['status'] != 'completed' or not j.get('preview_dir'):
+    if j['status'] != 'completed':
+        return _preview_missing_html(
+            'Preview unavailable',
+            'This job exists but does not have a playable package yet '
+            f"(status: {j.get('status') or 'unknown'}).",
+        )
+    # Backfill text/image/video previews for jobs completed before public HTML existed.
+    if not j.get('preview_dir') or not (folder(j) / j['preview_dir'] / 'index.html').is_file():
+        preview_rel = packager.ensure_public_preview(folder(j), j)
+        if preview_rel:
+            j['preview_dir'] = preview_rel
+            j['preview_url'] = f'/arena-previews/{jid}/'
+            store(j)
+    if not j.get('preview_dir'):
         return _preview_missing_html(
             'Preview unavailable',
             'This job exists but does not have a playable package yet '
@@ -716,6 +754,7 @@ async def preview(jid: str, path: str = ''):
             'Preview file missing',
             'The job preview folder has no index.html to serve.',
         )
+    # Media wrappers need img-src/media-src self for copied artifacts.
     return FileResponse(
         p,
         headers={
@@ -723,7 +762,7 @@ async def preview(jid: str, path: str = ''):
             # (that breaks localStorage and can blank the board on phones).
             'Content-Security-Policy': (
                 "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                "img-src data: blob:; media-src data: blob:; connect-src 'none'; "
+                "img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; "
                 "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             ),
             'X-Content-Type-Options': 'nosniff',

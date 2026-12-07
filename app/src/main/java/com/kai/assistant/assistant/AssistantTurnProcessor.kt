@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.kai.assistant.api.KaiApiClient
 import com.kai.assistant.arenahub.ArenaHubClient
+import com.kai.assistant.arenahub.ArenaModality
 import com.kai.assistant.arenahub.ArenaStage
 import com.kai.assistant.data.ChatMessage
 import com.kai.assistant.data.MessageRole
@@ -761,13 +762,21 @@ class AssistantTurnProcessor(
                 ArenaStage.Queued -> "Queued"
                 else -> job.stage.label
             }
+            val previewLabel = when (command.modality) {
+                ArenaModality.Text -> "Text preview"
+                ArenaModality.Image -> "Image preview"
+                ArenaModality.Video -> "Video preview"
+                ArenaModality.App -> "Playable preview"
+                ArenaModality.Auto -> "Preview"
+            }
             buildString {
                 append("Arena Hub started for your ")
                 append(command.modality.label.lowercase())
                 append(" idea. ")
                 append(stage)
-                append(". Open Ultimate Hub → Arena Studio for Cancel, Resume, preview, and zip. ")
-                append("Playable preview: ")
+                append(". Open Ultimate Hub → Arena Studio for Cancel, Resume, and preview. ")
+                append(previewLabel)
+                append(": ")
                 append(preview)
             }
         } else {

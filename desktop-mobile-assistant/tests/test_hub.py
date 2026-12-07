@@ -125,10 +125,24 @@ def test_mock_e2e(client, mode, extension):
         assert 'sandbox' not in csp
     if mode == 'video':
         assert b'ftyp' in d.content[:16]
+        assert j.get('preview_url')
+        assert client.get(j['preview_url']).status_code == 200
     if mode == 'image':
         assert d.content.startswith(b'\x89PNG')
+        assert j.get('preview_url')
+        assert client.get(j['preview_url']).status_code == 200
     if mode == 'text':
         assert client.get(f"/api/arena-hub/jobs/{j['id']}/download/response.json").status_code == 200
+        # Public HTML preview — phone browsers must not need Bearer.
+        assert j.get('preview_url') and j.get('playable_url')
+        assert j.get('zip_url') is None
+        assert j.get('download_url') is None
+        assert j.get('text_url')
+        p = client.get(j['preview_url'])
+        assert p.status_code == 200
+        assert 'text/html' in p.headers.get('content-type', '')
+        assert b'Bearer token required' not in p.content
+        assert b'Authentication required' not in p.content
 
 
 def test_captcha_webhook_fallback(client):
@@ -309,6 +323,26 @@ async def test_telegram_complete_uses_public_base_url(tmp_path, monkeypatch):
     assert markup and markup['inline_keyboard'][0][0]['url'] == preview_url
     assert markup['inline_keyboard'][0][0]['text'] == '▶ Open Live Preview'
     assert any(c['method'] == 'sendDocument' for c in calls)
+
+
+def test_text_job_public_preview_no_auth(client):
+    """Text completions expose /arena-previews HTML, not Bearer-only download as the Open URL."""
+    r = client.post(
+        '/api/arena-hub/jobs',
+        json={'idea': 'Write a short furniture ad', 'mode': 'text', 'execution_mode': 'mock'},
+    )
+    j = wait(client, r.json()['job_id'])
+    assert j['status'] == 'completed'
+    assert j['mode'] == 'text'
+    assert j.get('preview_dir') == 'preview'
+    assert j['preview_url'].endswith(f"/arena-previews/{j['id']}/")
+    assert 'playable_url' in j and j['playable_url'].startswith('http')
+    assert j.get('download_url') is None
+    assert j.get('zip_url') is None
+    anon = client.get(j['preview_url'])
+    assert anon.status_code == 200
+    assert b'<pre>' in anon.content
+    assert b'Authentication required' not in anon.content
 
 
 def test_telegram_suppressed_during_pytest():
