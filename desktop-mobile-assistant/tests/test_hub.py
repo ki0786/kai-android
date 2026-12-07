@@ -119,7 +119,10 @@ def test_mock_e2e(client, mode, extension):
     if mode == 'agent':
         p = client.get(j['preview_url'])
         assert p.status_code == 200 and 'Color puzzle' in p.text
-        assert 'sandbox' in p.headers['content-security-policy']
+        csp = p.headers['content-security-policy']
+        # Inline playable games need unsafe-inline; sandbox-without-same-origin blanks boards.
+        assert "script-src 'unsafe-inline'" in csp
+        assert 'sandbox' not in csp
     if mode == 'video':
         assert b'ftyp' in d.content[:16]
     if mode == 'image':

@@ -719,9 +719,12 @@ async def preview(jid: str, path: str = ''):
     return FileResponse(
         p,
         headers={
+            # Inline games need unsafe-inline; avoid sandbox without allow-same-origin
+            # (that breaks localStorage and can blank the board on phones).
             'Content-Security-Policy': (
-                "sandbox allow-scripts; default-src 'self' data: blob: 'unsafe-inline' "
-                "'unsafe-eval'; connect-src 'none'; form-action 'none'"
+                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                "img-src data: blob:; media-src data: blob:; connect-src 'none'; "
+                "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             ),
             'X-Content-Type-Options': 'nosniff',
         },
