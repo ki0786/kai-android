@@ -601,6 +601,25 @@ async def download(jid: str, filename: str):
     )
 
 
+def _preview_missing_html(title: str, message: str) -> HTMLResponse:
+    """Phone browsers should never see bare JSON for missing preview links."""
+    safe_title = title.replace('<', '').replace('>', '')
+    safe_msg = message.replace('<', '').replace('>', '')
+    body = (
+        '<!doctype html><html><head><meta name="viewport" content="width=device-width">'
+        f'<title>{safe_title}</title>'
+        '<style>body{font:18px system-ui;background:#111827;color:#f9fafb;padding:2rem;'
+        'max-width:36rem;margin:auto;line-height:1.45}code{background:#1f2937;padding:.15rem'
+        ' .4rem;border-radius:6px}</style></head><body>'
+        f'<h1>{safe_title}</h1><p>{safe_msg}</p>'
+        '<p>Open the full link from KAI / Telegram. It looks like '
+        '<code>/arena-previews/&lt;32-char-job-id&gt;/</code> '
+        '(plural <code>previews</code>, trailing slash).</p>'
+        '</body></html>'
+    )
+    return HTMLResponse(body, status_code=404)
+
+
 # Playable previews are intentionally public (phone Brave / normal browsers).
 # Job ids are unguessable (uuid4 hex). Keep /api/arena-hub/* Bearer-protected.
 # Explicit HEAD so curl -I / phone probes get 200 HTML headers (not JSON 404).
@@ -608,9 +627,22 @@ async def download(jid: str, filename: str):
 @arena_hub_router.api_route('/arena-previews/{jid}/', methods=['GET', 'HEAD'])
 @arena_hub_router.api_route('/arena-previews/{jid}', methods=['GET', 'HEAD'])
 async def preview(jid: str, path: str = ''):
-    j = read(jid)
+    try:
+        j = read(jid)
+    except HTTPException as e:
+        if e.status_code == 404:
+            return _preview_missing_html(
+                'Preview not found',
+                'No Arena Hub job matches this id. The URL may be truncated — '
+                'job ids are 32 hex characters.',
+            )
+        raise
     if j['status'] != 'completed' or not j.get('preview_dir'):
-        raise HTTPException(404, 'Preview unavailable')
+        return _preview_missing_html(
+            'Preview unavailable',
+            'This job exists but does not have a playable package yet '
+            f"(status: {j.get('status') or 'unknown'}).",
+        )
     base = folder(j) / j['preview_dir']
     try:
         p = packager.safe_path(base, path or 'index.html')
@@ -619,7 +651,10 @@ async def preview(jid: str, path: str = ''):
     if p.is_dir():
         p = p / 'index.html'
     if not p.is_file():
-        raise HTTPException(404, 'Not found')
+        return _preview_missing_html(
+            'Preview file missing',
+            'The job preview folder has no index.html to serve.',
+        )
     return FileResponse(
         p,
         headers={
@@ -629,6 +664,17 @@ async def preview(jid: str, path: str = ''):
             ),
             'X-Content-Type-Options': 'nosniff',
         },
+    )
+
+
+@arena_hub_router.api_route('/arena-previews/', methods=['GET', 'HEAD'])
+@arena_hub_router.api_route('/arena-previews', methods=['GET', 'HEAD'])
+@arena_hub_router.api_route('/arena-preview/', methods=['GET', 'HEAD'])
+@arena_hub_router.api_route('/arena-preview', methods=['GET', 'HEAD'])
+async def preview_index_hint():
+    return _preview_missing_html(
+        'Missing job id',
+        'Arena playable previews need the full job URL, not just /arena-previews/.',
     )
 
 

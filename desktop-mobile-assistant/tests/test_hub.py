@@ -204,9 +204,17 @@ def test_playable_preview_browser(server, client):
     # Anonymous browser GET (no Bearer) must serve HTML — phone Brave / Tailscale links.
     with httpx.Client(base_url=server, timeout=15) as anon_client:
         anon = anon_client.get(j['preview_url'])
+        missing = anon_client.get('/arena-previews/notarealjobid00000000000000000/')
+        truncated = anon_client.get('/arena-previews/a870e89c')
     assert anon.status_code == 200
     assert 'text/html' in anon.headers.get('content-type', '')
     assert b'Bearer token required' not in anon.content
+    assert missing.status_code == 404
+    assert 'text/html' in missing.headers.get('content-type', '')
+    assert b'Preview not found' in missing.content
+    assert b'Bearer token required' not in missing.content
+    assert truncated.status_code == 404
+    assert 'text/html' in truncated.headers.get('content-type', '')
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=['--no-sandbox'])
         # No Authorization header — mirrors a normal phone browser.
