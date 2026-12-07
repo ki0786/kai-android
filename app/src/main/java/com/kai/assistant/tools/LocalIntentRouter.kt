@@ -150,18 +150,20 @@ class LocalIntentRouter {
     private val silencePhone = Regex(
         """^(?:please\s+)?(?:silent|silence|mute)(?:\s+(?:my|the))?\s+phone$""" +
             """|^(?:please\s+)?(?:put|set|make|turn)(?:\s+(?:my|the))?\s+phone(?:\s+on)?\s+silent(?:\s+mode)?$""" +
-            """|^(?:please\s+)?(?:turn\s+on\s+)?silent\s+mode$""" +
+            """|^(?:please\s+)?(?:turn\s+on\s+)?silent\s+mode(?:\s+on)?$""" +
+            """|^(?:please\s+)?silent\s+mode\s+on$""" +
             """|^(?:please\s+)?phone\s+on\s+silent$""",
     )
 
     private val restoreRinger = Regex(
         """^(?:please\s+)?undo\s+silent(?:\s+mode)?$""" +
             """|^(?:please\s+)?unsilent(?:\s+(?:my\s+|the\s+)?phone|\s+mode)?$""" +
+            """|^(?:please\s+)?unmute(?:\s+(?:my|the))?\s+phone$""" +
             """|^(?:please\s+)?turn\s+off\s+silent(?:\s+mode)?$""" +
             """|^(?:please\s+)?silent(?:\s+mode)?\s+off$""" +
             """|^(?:please\s+)?normal\s+mode$""" +
             """|^(?:please\s+)?ring\s+my\s+phone$""" +
-            """|^(?:please\s+)?(?:turn\s+)?(?:the\s+)?ringer\s+on$""",
+            """|^(?:please\s+)?(?:turn\s+)?(?:(?:the|my)\s+)?ringer\s+(?:back\s+)?on$""",
     )
 
     private val latestNotification = Regex(
@@ -238,9 +240,10 @@ class LocalIntentRouter {
                 local(LocalCommand.AdjustVolume(2), "Turning volume up")
             Regex("""^(?:turn)\s+(?:it|the\s+volume|the\s+sound|volume)\s+down$|^turn\s+down\s+(?:the\s+)?(?:volume|sound)$|^(?:the\s+)?volume\s+down$|^quieter$|^(?:decrease|lower|reduce)\s+(?:the\s+)?(?:volume|sound)$""").matches(text) ->
                 local(LocalCommand.AdjustVolume(-2), "Turning volume down")
-            Regex("""^mute$|^mute\s+(?:the\s+)?(?:volume|sound|phone|media|music)$""").matches(text) ->
+            Regex("""^mute$|^mute\s+(?:the\s+)?(?:volume|sound|media|music)$""").matches(text) ->
                 local(LocalCommand.SetVolume(0), "Muting volume")
-            Regex("""^unmute(?:\s+(?:the\s+)?(?:volume|sound|phone|media|music))?$""").matches(text) ->
+            // "unmute the phone" is RestoreRinger (matchSilence). Media-only here.
+            Regex("""^unmute(?:\s+(?:the\s+)?(?:volume|sound|media|music))?$""").matches(text) ->
                 local(LocalCommand.SetVolume(50), "Unmuting")
             else -> null
         }
