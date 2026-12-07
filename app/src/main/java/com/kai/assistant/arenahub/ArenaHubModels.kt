@@ -16,7 +16,8 @@ enum class ArenaModality(val apiValue: String, val label: String) {
         fun fromApi(raw: String?): ArenaModality {
             val key = raw?.trim()?.lowercase().orEmpty()
             return when (key) {
-                "app", "game", "app/game", "playable", "website", "web" -> App
+                // Backend internal mode is "agent"; response modality is "app".
+                "app", "game", "app/game", "playable", "website", "web", "agent" -> App
                 "video", "clip", "reel", "mp4" -> Video
                 "image", "img", "picture", "photo" -> Image
                 "text", "copy", "writeup" -> Text
@@ -31,8 +32,10 @@ enum class ArenaModality(val apiValue: String, val label: String) {
 enum class ArenaStage(val apiValue: String, val label: String) {
     Queued("queued", "Queued"),
     Researching("researching", "Researching"),
+    PromptReady("prompt_ready", "Prompt ready"),
     RunningArena("running_arena", "Running Arena"),
     Downloading("downloading", "Downloading"),
+    Packaging("packaging", "Packaging"),
     NeedsCaptcha("needs_captcha", "Needs captcha"),
     Completed("completed", "Completed"),
     Cancelled("cancelled", "Cancelled"),
@@ -44,8 +47,9 @@ enum class ArenaStage(val apiValue: String, val label: String) {
         get() = this == Completed || this == Cancelled || this == Failed
 
     val isActive: Boolean
-        get() = this == Queued || this == Researching || this == RunningArena ||
-            this == Downloading || this == NeedsCaptcha
+        get() = this == Queued || this == Researching || this == PromptReady ||
+            this == RunningArena || this == Downloading || this == Packaging ||
+            this == NeedsCaptcha
 
     companion object {
         fun fromApi(raw: String?): ArenaStage {
@@ -53,8 +57,11 @@ enum class ArenaStage(val apiValue: String, val label: String) {
             return when (key) {
                 "queued", "pending", "created", "accepted" -> Queued
                 "researching", "research" -> Researching
-                "running_arena", "running", "arena", "generating", "in_progress" -> RunningArena
-                "downloading", "packaging", "packing" -> Downloading
+                "prompt_ready", "prompt" -> PromptReady
+                // Lifecycle status "running" maps here when stage is absent.
+                "running_arena", "running", "arena", "generating", "in_progress", "checking" -> RunningArena
+                "downloading" -> Downloading
+                "packaging", "packing" -> Packaging
                 "needs_captcha", "captcha", "awaiting_captcha", "turnstile" -> NeedsCaptcha
                 "completed", "done", "success", "ready" -> Completed
                 "cancelled", "canceled", "stopped" -> Cancelled

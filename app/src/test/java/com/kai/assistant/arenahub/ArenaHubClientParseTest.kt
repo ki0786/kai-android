@@ -12,10 +12,21 @@ class ArenaHubClientParseTest {
     @Test
     fun stageAliases() {
         assertEquals(ArenaStage.Researching, ArenaStage.fromApi("researching"))
+        assertEquals(ArenaStage.PromptReady, ArenaStage.fromApi("prompt_ready"))
         assertEquals(ArenaStage.RunningArena, ArenaStage.fromApi("running-arena"))
         assertEquals(ArenaStage.NeedsCaptcha, ArenaStage.fromApi("needs_captcha"))
-        assertEquals(ArenaStage.Downloading, ArenaStage.fromApi("packaging"))
+        assertEquals(ArenaStage.Downloading, ArenaStage.fromApi("downloading"))
+        assertEquals(ArenaStage.Packaging, ArenaStage.fromApi("packaging"))
         assertEquals(ArenaStage.Completed, ArenaStage.fromApi("done"))
+    }
+
+    @Test
+    fun absoluteUrlHelper() {
+        assertEquals(
+            "https://kaif.tail1a52c8.ts.net/arena-previews/abc/",
+            ArenaHubClient.absoluteOrNull("https://kaif.tail1a52c8.ts.net/arena-previews/abc/"),
+        )
+        assertEquals(null, ArenaHubClient.absoluteOrNull("/arena-previews/abc/"))
     }
 
     @Test
@@ -57,6 +68,15 @@ class ArenaHubClientParseTest {
     fun terminalAndActiveFlags() {
         assertTrue(ArenaStage.Completed.isTerminal)
         assertTrue(ArenaStage.NeedsCaptcha.isActive)
+        assertTrue(ArenaStage.PromptReady.isActive)
+        assertTrue(ArenaStage.Packaging.isActive)
         assertFalse(ArenaStage.Researching.isTerminal)
+    }
+
+    @Test
+    fun modalityAppMapsFromApiAliases() {
+        assertEquals(ArenaModality.App, ArenaModality.fromApi("app"))
+        assertEquals(ArenaModality.App, ArenaModality.fromApi("game"))
+        assertEquals(ArenaModality.App, ArenaModality.fromApi("agent"))
     }
 }

@@ -114,6 +114,46 @@ class ArenaHubClient(
         jobAction(jobId, "resume")
     }
 
+    data class DownloadResult(
+        val ok: Boolean,
+        val bytes: ByteArray? = null,
+        val code: Int? = null,
+        val error: String? = null,
+    )
+
+    /** Bearer GET for absolute `/api/arena-hub/.../download/...` (and other artifact) URLs. */
+    suspend fun downloadAuthorized(url: String): DownloadResult = withContext(Dispatchers.IO) {
+        try {
+            require(prefs.isConfigured()) { "Configure Tailscale URL and access token in Settings" }
+            val token = prefs.accessToken
+            require(token.isNotBlank()) { "Invalid access token" }
+            val absolute = url.trim()
+            require(absolute.startsWith("http://") || absolute.startsWith("https://")) {
+                "Download URL must be absolute"
+            }
+            val req = Request.Builder()
+                .url(absolute)
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "*/*")
+                .get()
+                .build()
+            client.newCall(req).execute().use { response ->
+                val body = response.body?.bytes()
+                if (response.code !in 200..299 || body == null) {
+                    return@withContext DownloadResult(
+                        ok = false,
+                        code = response.code,
+                        error = friendlyError("Download HTTP ${response.code}"),
+                    )
+                }
+                DownloadResult(ok = true, bytes = body, code = response.code)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "downloadAuthorized failed: ${e.javaClass.simpleName}")
+            DownloadResult(ok = false, error = friendlyError(e.message))
+        }
+    }
+
     private suspend fun jobAction(jobId: String, action: String): Result = withContext(Dispatchers.IO) {
         try {
             val id = jobId.trim()
@@ -163,14 +203,13 @@ class ArenaHubClient(
             firstString(json, "job_id", "id", "jobId")
         }
         if (jobId.isBlank()) return null
-        val stageRaw = firstString(
-            src,
-            "stage",
-            "status",
-            "state",
-            "phase",
-        ).ifBlank {
-            firstString(json, "stage", "status", "state", "phase")
+        // Prefer `stage` for UI; fall back to lifecycle `status` only when stage absent.
+        val stageRaw = firstString(src, "stage").ifBlank {
+            firstString(json, "stage")
+        }.ifBlank {
+            firstString(src, "status", "state", "phase")
+        }.ifBlank {
+            firstString(json, "status", "state", "phase")
         }
         val modality = ArenaModality.fromApi(
             firstString(src, "modality", "mode", "type").ifBlank {
@@ -180,12 +219,14 @@ class ArenaHubClient(
         val idea = firstString(src, "idea", "prompt", "query").ifBlank { fallbackIdea }
         val message = firstString(src, "message", "status_text", "detail", "summary")
         val error = firstString(src, "error", "failure", "fail_reason").ifBlank { null }
-        val preview = firstUrl(src, "preview_url", "preview", "playable_url", "playable")
+        // Prefer absolute playable_url; relative preview_url is same-origin only.
+        val preview = firstUrl(src, "playable_url", "playable")
+            ?: absoluteOrNull(firstString(src, "preview_url", "preview"))
             ?: previewUrlFor(jobId)
-        val video = firstUrl(src, "video_url", "video", "mp4_url", "mp4")
-        val zip = firstUrl(src, "zip_url", "download_url", "package_url", "zip")
-        val images = parseUrls(src.opt("images")).ifEmpty {
-            parseUrls(src.opt("image_urls"))
+        val video = firstUrl(src, "video_url", "mp4_url", "video", "mp4")
+        val zip = firstUrl(src, "zip_url", "package_url", "download_url", "zip")
+        val images = parseUrls(src.opt("image_urls")).ifEmpty {
+            parseUrls(src.opt("images"))
         }.ifEmpty {
             listOfNotNull(firstUrl(src, "image_url", "image"))
         }
@@ -241,6 +282,11 @@ class ArenaHubClient(
 
         internal fun firstUrl(obj: JSONObject, vararg keys: String): String? {
             val value = firstString(obj, *keys)
+            return absoluteOrNull(value)
+        }
+
+        internal fun absoluteOrNull(raw: String?): String? {
+            val value = raw?.trim().orEmpty()
             return value.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         }
 

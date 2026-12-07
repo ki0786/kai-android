@@ -35,8 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.kai.assistant.pcbridge.PcBridgePrefs
 import com.kai.assistant.voice.SpeechToTextManager
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -254,7 +256,8 @@ fun ArenaStudioCard(
                         modifier = Modifier.weight(1f),
                     ) { Text("Cancel") }
                 }
-                if (active.stage == ArenaStage.NeedsCaptcha || active.stage == ArenaStage.Cancelled) {
+                // Backend resume is only valid while status/stage is needs_captcha.
+                if (active.stage == ArenaStage.NeedsCaptcha) {
                     OutlinedButton(
                         onClick = {
                             scope.launch {
@@ -281,7 +284,11 @@ fun ArenaStudioCard(
             ) { Text("Open Playable Preview") }
             if (!active.videoUrl.isNullOrBlank()) {
                 OutlinedButton(
-                    onClick = { openUrl(context, active.videoUrl) },
+                    onClick = {
+                        scope.launch {
+                            statusLine = openAuthenticatedArtifact(context, client, active.videoUrl, "video/mp4")
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Play video (mp4)") }
             }
@@ -289,14 +296,32 @@ fun ArenaStudioCard(
                 Text("Images", style = MaterialTheme.typography.labelLarge)
                 active.imageUrls.take(6).forEachIndexed { index, url ->
                     TextButton(
-                        onClick = { openUrl(context, url) },
+                        onClick = {
+                            scope.launch {
+                                statusLine = openAuthenticatedArtifact(
+                                    context,
+                                    client,
+                                    url,
+                                    "image/*",
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Preview image ${index + 1}") }
                 }
             }
             if (!active.zipUrl.isNullOrBlank()) {
                 OutlinedButton(
-                    onClick = { openUrl(context, active.zipUrl) },
+                    onClick = {
+                        scope.launch {
+                            statusLine = openAuthenticatedArtifact(
+                                context,
+                                client,
+                                active.zipUrl,
+                                "application/zip",
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Download zip") }
             }
@@ -307,11 +332,13 @@ fun ArenaStudioCard(
 private fun humanJobLine(job: ArenaJobSnapshot): String {
     val base = when (job.stage) {
         ArenaStage.Researching -> "Researching…"
+        ArenaStage.PromptReady -> "Prompt ready…"
         ArenaStage.RunningArena -> "Running Arena…"
         ArenaStage.Downloading -> "Downloading package…"
+        ArenaStage.Packaging -> "Packaging…"
         ArenaStage.NeedsCaptcha -> "Needs captcha on the PC — Resume after you clear it."
         ArenaStage.Completed -> "Completed. Open the playable preview or download the zip."
-        ArenaStage.Cancelled -> "Cancelled. You can Resume to continue."
+        ArenaStage.Cancelled -> "Cancelled."
         ArenaStage.Failed -> job.error?.takeIf { it.isNotBlank() } ?: "Failed."
         ArenaStage.Queued -> "Queued…"
         ArenaStage.Unknown -> job.message.ifBlank { "Working…" }
@@ -329,5 +356,33 @@ private fun openUrl(context: android.content.Context, url: String) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
+    }
+}
+
+/** Zip/video/image downloads sit under /api/arena-hub and need Bearer — fetch then open locally. */
+private suspend fun openAuthenticatedArtifact(
+    context: android.content.Context,
+    client: ArenaHubClient,
+    url: String,
+    mime: String,
+): String {
+    val result = client.downloadAuthorized(url)
+    if (!result.ok || result.bytes == null) {
+        return result.error ?: "Download failed"
+    }
+    return runCatching {
+        val dir = File(context.cacheDir, "arena-hub").apply { mkdirs() }
+        val name = url.substringAfterLast('/').substringBefore('?').ifBlank { "artifact.bin" }
+        val file = File(dir, name)
+        file.writeBytes(result.bytes)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        "Opened $name"
+    }.getOrElse { err ->
+        err.message ?: "Could not open download"
     }
 }
