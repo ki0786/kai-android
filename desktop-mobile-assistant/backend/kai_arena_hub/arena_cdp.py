@@ -4,8 +4,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from playwright.async_api import async_playwright
@@ -33,6 +34,20 @@ async def _challenge_visible(page) -> bool:
     except Exception:
         return False
     return any(token in body for token in CHALLENGE_TEXT)
+
+
+async def _is_generating(page) -> bool:
+    try:
+        stop = page.locator(SELECTORS['generating']).first
+        if await stop.count() and await stop.is_visible():
+            return True
+    except Exception:
+        pass
+    try:
+        body = (await page.inner_text('body')).lower()
+    except Exception:
+        return False
+    return 'generating' in body
 
 
 async def _notify_captcha(job_id: str) -> None:
@@ -63,10 +78,33 @@ async def _fill_prompt(page, text: str) -> None:
     if tag == 'textarea' or tag == 'input':
         await loc.fill(text, timeout=15000)
         return
-    # Contenteditable / role=textbox: click + select-all + type.
+    # Contenteditable / TipTap: insert_text keeps newlines from firing Enter/submit.
     await loc.click(timeout=15000)
     await page.keyboard.press('Control+A')
-    await page.keyboard.type(text, delay=0)
+    await page.keyboard.insert_text(text)
+    # TipTap sometimes needs an input event nudge for the Send button to mount.
+    try:
+        current = (await loc.inner_text()).strip()
+    except Exception:
+        current = ''
+    if not current:
+        await page.keyboard.type(text.replace('\n', ' ').replace('\r', ' '), delay=0)
+
+
+async def _click_submit(page) -> None:
+    """Send control often mounts only after the composer has text."""
+    submit = page.locator(SELECTORS['submit']).first
+    await submit.wait_for(state='visible', timeout=15000)
+    # Prefer an enabled control; retry briefly if still disabled.
+    for _ in range(20):
+        try:
+            disabled = await submit.is_disabled()
+        except Exception:
+            disabled = False
+        if not disabled:
+            break
+        await asyncio.sleep(0.2)
+    await submit.click(timeout=15000)
 
 
 async def _handle_challenge(page, job, folder, update, wait_resume) -> None:
@@ -90,21 +128,130 @@ async def _handle_challenge(page, job, folder, update, wait_resume) -> None:
     await update('running_arena', 'Challenge cleared; continuing.', status='running')
 
 
-async def _wait_artifact(page, job, update, timeout_ms: float):
-    """Poll for download/response while re-checking challenge overlays."""
+def _safe_filename(url: str, default: str) -> str:
+    path = Path(urlparse(url).path).name or default
+    path = path.split('?')[0]
+    path = re.sub(r'[^A-Za-z0-9._-]+', '_', path).strip('._') or default
+    return path[:120]
+
+
+async def _save_http_url(url: str, folder: Path, default_name: str) -> str:
+    name = _safe_filename(url, default_name)
+    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
+        resp = await client.get(url)
+        resp.raise_for_status()
+        (folder / name).write_bytes(resp.content)
+    return name
+
+
+async def _capture_result_media(page, job, folder) -> list[str] | None:
+    """Live Arena image/video often exposes media elements instead of a[download]."""
+    mode = job['mode']
+    if mode == 'image':
+        loc = page.locator(SELECTORS['result_image'])
+        count = await loc.count()
+        saved: list[str] = []
+        for i in range(count):
+            el = loc.nth(i)
+            try:
+                info = await el.evaluate(
+                    """el => ({
+                        src: el.currentSrc || el.src || '',
+                        w: el.naturalWidth || el.width || 0,
+                        h: el.naturalHeight || el.height || 0
+                    })"""
+                )
+            except Exception:
+                continue
+            src = (info or {}).get('src') or ''
+            w = int((info or {}).get('w') or 0)
+            if w < 128 or not src.startswith(('http://', 'https://', 'blob:')):
+                continue
+            if 'googleusercontent.com' in src or '/avatars/' in src:
+                continue
+            if src.startswith('blob:'):
+                # Fetch blob via page context.
+                data = await page.evaluate(
+                    """async (u) => {
+                        const r = await fetch(u);
+                        const buf = await r.arrayBuffer();
+                        const bytes = Array.from(new Uint8Array(buf));
+                        return bytes;
+                    }""",
+                    src,
+                )
+                name = f'result-{len(saved)}.png'
+                (folder / name).write_bytes(bytes(data))
+                saved.append(name)
+            else:
+                saved.append(await _save_http_url(src, folder, f'result-{len(saved)}.webp'))
+            if len(saved) >= 2:
+                break
+        return saved or None
+    if mode == 'video':
+        loc = page.locator(SELECTORS['result_video'])
+        count = await loc.count()
+        for i in range(count):
+            el = loc.nth(i)
+            try:
+                src = await el.evaluate('el => el.currentSrc || el.src || ""')
+            except Exception:
+                continue
+            if not src.startswith(('http://', 'https://')):
+                continue
+            if '/videos/cta/' in src or 'agents-cta' in src:
+                continue
+            return [await _save_http_url(src, folder, 'result.mp4')]
+    return None
+
+
+async def _wait_artifact(page, job, folder, update, timeout_ms: float):
+    """Poll for download/response/media while re-checking challenge overlays."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + (timeout_ms / 1000.0)
+    saw_generating = False
+    idle_ticks = 0
     while loop.time() < deadline:
         if await _challenge_visible(page):
             raise ArenaUnavailable('Challenge appeared during generation')
+        generating = await _is_generating(page)
+        if generating:
+            saw_generating = True
+            idle_ticks = 0
+            await asyncio.sleep(0.5)
+            continue
+        if saw_generating:
+            idle_ticks += 1
         if job['mode'] == 'text':
             response = page.locator(SELECTORS['response']).last
             if await response.count() and await response.is_visible():
                 return ('text', response)
+            if (saw_generating and idle_ticks >= 2) or ('/c/' in (page.url or '') and idle_ticks >= 3):
+                body = (await page.inner_text('body')).strip()
+                if len(body) > 40:
+                    return ('text_body', body)
         else:
             link = page.locator(SELECTORS['download']).first
-            if await link.count() and await link.is_visible():
-                return ('download', link)
+            if await link.count():
+                try:
+                    if await link.is_visible():
+                        return ('download', link)
+                except Exception:
+                    pass
+            # Live Arena often shows media without a[download] after Stop disappears.
+            if (saw_generating and idle_ticks >= 2) or (
+                '/c/' in (page.url or '') and not generating and idle_ticks >= 1
+            ):
+                saved = await _capture_result_media(page, job, folder)
+                if saved:
+                    return ('files', saved)
+            # Mock server returns the download link without a generating phase.
+            if not saw_generating and await link.count():
+                try:
+                    if await link.is_visible():
+                        return ('download', link)
+                except Exception:
+                    pass
         await asyncio.sleep(0.4)
     raise ArenaUnavailable('Timed out waiting for Arena artifact')
 
@@ -152,22 +299,33 @@ async def execute(job, folder, update, wait_resume):
                     await loc.set_input_files([str(folder / x) for x in uploads])
 
                 await _fill_prompt(page, job['arena_prompt'])
-                await page.locator(SELECTORS['submit']).first.click(timeout=15000)
+                await _click_submit(page)
 
                 timeout = float(os.getenv('ARENA_TIMEOUT_SECONDS', '600')) * 1000
-                kind, loc = await _wait_artifact(page, job, update, timeout)
+                kind, payload = await _wait_artifact(page, job, folder, update, timeout)
                 if kind == 'text':
-                    text = await loc.inner_text()
+                    text = await payload.inner_text()
                     (folder / 'response.md').write_text(text, encoding='utf-8')
                     (folder / 'response.json').write_text(
                         json.dumps({'content': text}, ensure_ascii=False, indent=2),
                         encoding='utf-8',
                     )
                     return ['response.md', 'response.json']
+                if kind == 'text_body':
+                    text = str(payload)
+                    (folder / 'response.md').write_text(text, encoding='utf-8')
+                    (folder / 'response.json').write_text(
+                        json.dumps({'content': text}, ensure_ascii=False, indent=2),
+                        encoding='utf-8',
+                    )
+                    return ['response.md', 'response.json']
+                if kind == 'files':
+                    await update('downloading', 'Saving Arena media artifact.')
+                    return list(payload)
 
                 await update('downloading', 'Downloading Arena artifact.')
                 async with page.expect_download(timeout=30000) as event:
-                    await loc.click()
+                    await payload.click()
                 download = await event.value
                 name = Path(download.suggested_filename.replace('\\', '/')).name
                 allowed = {

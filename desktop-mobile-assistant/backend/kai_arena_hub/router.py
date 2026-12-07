@@ -11,6 +11,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -64,10 +65,16 @@ def root() -> Path:
     return p
 
 
+@contextmanager
 def db():
+    """Open jobs SQLite and always close (Windows tempdirs need the file unlocked)."""
     con = sqlite3.connect(root() / 'arena_jobs.db', timeout=30)
-    con.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
-    return con
+    try:
+        con.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+        yield con
+        con.commit()
+    finally:
+        con.close()
 
 
 def normalize_mode(raw) -> str | None:
