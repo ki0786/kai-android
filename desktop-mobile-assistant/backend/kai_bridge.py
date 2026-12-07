@@ -382,6 +382,11 @@ async def command(body: CommandBody):
         return {'ok': True, 'doctor': await system_ops.doctor()}
     if action == 'emergency_stop':
         tools.stop()
+        try:
+            from . import kai_arena_hub
+            await kai_arena_hub.cancel_all()
+        except Exception:
+            pass
         system_ops.audit('kai', 'emergency_stop', 'system', 'on')
         return {'ok': True, 'stopped': True}
     if action == 'reset_stop':
@@ -411,6 +416,76 @@ async def command(body: CommandBody):
             'hint': 'Use POST /api/chat with Bearer for full hybrid brain',
             'ollama_model': config.MODELS.get('ollama', 'qwen3.5:4b'),
         }
+    # Arena Hub: queue immediately (no confirm). Modes: agent / video / image / text / auto.
+    if action in (
+        'arena_launch', 'arena_agent', 'arena_video', 'arena_image', 'arena_text',
+        'arena_job', 'build_arena', 'arena_hub',
+    ):
+        idea = str(args.get('idea') or args.get('prompt') or args.get('text') or '').strip()
+        if not idea:
+            raise HTTPException(400, 'Arena Hub requires args.idea (or prompt/text)')
+        mode_map = {
+            'arena_agent': 'agent',
+            'arena_video': 'video',
+            'arena_image': 'image',
+            'arena_text': 'text',
+        }
+        mode = mode_map.get(action) or str(args.get('mode') or args.get('modality') or 'auto').strip().lower()
+        from .kai_arena_hub.router import normalize_mode
+        if normalize_mode(mode) is None:
+            raise HTTPException(400, 'Invalid Arena mode')
+        mode = normalize_mode(mode)
+        execution = str(args.get('execution_mode') or 'auto').strip().lower()
+        if execution not in ('auto', 'arena_cdp', 'direct_api', 'mock'):
+            execution = 'auto'
+        auto_fallback = str(args.get('auto_fallback', True)).lower() not in ('false', '0', 'no')
+        try:
+            from . import kai_arena_hub
+            result = kai_arena_hub.queue_job(
+                idea=idea,
+                mode=mode,
+                execution_mode=execution,
+                auto_fallback=auto_fallback,
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        base = (config.PUBLIC_BASE_URL or 'https://kaif.tail1a52c8.ts.net').rstrip('/')
+        return {
+            'ok': True,
+            'queued': True,
+            'job_id': result['job_id'],
+            'status': result['status'],
+            'mode': mode,
+            'preview_hint': f"{base}/arena-previews/{result['job_id']}/",
+            'status_path': f"/api/arena-hub/jobs/{result['job_id']}",
+        }
+    if action in ('arena_status', 'arena_job_status'):
+        jid = str(args.get('job_id') or args.get('id') or '').strip()
+        if not jid:
+            raise HTTPException(400, 'job_id required')
+        try:
+            from .kai_arena_hub import router as arena_router
+            return {'ok': True, 'job': arena_router.read(jid)}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(404, 'Job not found') from e
+    if action in ('arena_cancel', 'arena_job_cancel'):
+        jid = str(args.get('job_id') or args.get('id') or '').strip()
+        if not jid:
+            raise HTTPException(400, 'job_id required')
+        from .kai_arena_hub import router as arena_router
+        j = arena_router.read(jid)
+        if j['status'] in ('completed', 'failed', 'cancelled'):
+            return {'ok': True, 'status': j['status'], 'already_finished': True}
+        j['status'] = 'cancelled'
+        j['stage'] = 'cancelled'
+        j['logs'].append({'stage': 'cancelled', 'message': 'Cancelled via kai-bridge.', 'time': __import__('time').time()})
+        arena_router.store(j)
+        task = arena_router.tasks.get(jid)
+        if task and not task.done():
+            task.cancel()
+        return {'ok': True, 'status': 'cancelled', 'job_id': jid}
     raise HTTPException(400, f'Unknown action: {body.action}')
 
 
@@ -419,6 +494,11 @@ async def toggles(body: TogglesBody):
     result = {}
     if body.emergency_stop is True:
         tools.stop()
+        try:
+            from . import kai_arena_hub
+            await kai_arena_hub.cancel_all()
+        except Exception:
+            pass
         system_ops.audit('kai', 'emergency_stop', 'system', 'on')
         result['emergency_stop'] = True
     if body.reset_stop is True:

@@ -3,6 +3,8 @@ package com.kai.assistant.assistant
 import android.content.Context
 import android.net.Uri
 import com.kai.assistant.api.KaiApiClient
+import com.kai.assistant.arenahub.ArenaHubClient
+import com.kai.assistant.arenahub.ArenaStage
 import com.kai.assistant.data.ChatMessage
 import com.kai.assistant.data.MessageRole
 import com.kai.assistant.data.SessionMessageStore
@@ -101,6 +103,7 @@ class AssistantTurnProcessor(
     private val photos: PhotoDescriber = PhotoDescriber(context.applicationContext),
     private val pcBridge: PcBridgeClient = PcBridgeClient(context.applicationContext),
     private val pcPrefs: PcBridgePrefs = PcBridgePrefs(context.applicationContext),
+    private val arenaHub: ArenaHubClient = ArenaHubClient(pcPrefs),
 ) {
     private val memory get() = tools.memoryStore()
     fun ingestUserText(text: String, deviceOnly: Boolean = false): ChatMessage {
@@ -607,6 +610,9 @@ class AssistantTurnProcessor(
         if (match.command is LocalCommand.RunPlan) {
             return runPlan(match.command.steps)
         }
+        if (match.command is LocalCommand.ArenaHubLaunch) {
+            return launchArenaHub(match.command)
+        }
         val result = withContext(Dispatchers.IO) {
             tools.execute(match.command)
         }
@@ -734,6 +740,41 @@ class AssistantTurnProcessor(
     private fun rememberReady(text: String, deviceOnly: Boolean): TurnOutcome {
         remember(text, deviceOnly)
         return TurnOutcome.LocalReady(text)
+    }
+
+    private suspend fun launchArenaHub(command: LocalCommand.ArenaHubLaunch): TurnOutcome {
+        if (!pcPrefs.isConfigured()) {
+            val reply = "Set the Tailscale PC bridge URL and access token in Settings, then try again."
+            remember(reply, deviceOnly = true)
+            return TurnOutcome.LocalReady(reply)
+        }
+        val result = arenaHub.createJob(command.idea, command.modality)
+        val reply = if (result.ok && result.job != null) {
+            val job = result.job
+            val preview = job.previewUrl ?: arenaHub.previewUrlFor(job.jobId)
+            val stage = when (job.stage) {
+                ArenaStage.Researching -> "Researching now"
+                ArenaStage.RunningArena -> "Running Arena now"
+                ArenaStage.Downloading -> "Downloading the package"
+                ArenaStage.NeedsCaptcha -> "Needs a captcha on the PC — clear it, then resume from Ultimate Hub"
+                ArenaStage.Completed -> "Already completed"
+                ArenaStage.Queued -> "Queued"
+                else -> job.stage.label
+            }
+            buildString {
+                append("Arena Hub started for your ")
+                append(command.modality.label.lowercase())
+                append(" idea. ")
+                append(stage)
+                append(". Open Ultimate Hub → Arena Studio for Cancel, Resume, preview, and zip. ")
+                append("Playable preview: ")
+                append(preview)
+            }
+        } else {
+            result.error ?: "Couldn't start Arena Hub on the PC."
+        }
+        remember(reply, deviceOnly = true)
+        return TurnOutcome.LocalReady(reply)
     }
 
     private suspend fun callResearch(query: String): TurnOutcome {

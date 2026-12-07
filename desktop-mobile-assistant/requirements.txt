@@ -25,3 +25,8 @@ pystray>=0.19,<1
 PyYAML>=6,<7
 # Authenticated sealed credentials; Argon2id when supported, PBKDF2 otherwise.
 cryptography>=42,<52
+
+# Arena Hub research / direct fallback
+google-genai>=1.0,<2
+imageio-ffmpeg>=0.5,<1
+

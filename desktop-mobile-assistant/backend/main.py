@@ -24,7 +24,7 @@ from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconn
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from . import config, bridge, llm_router, tools, db, reports, knowledge, browser_agent, telegram_bot, hybrid_router, dev_studio, hybrid_voice, creative_studio, business_ops, driving_mode, tts_engine, routines, memory_vault, system_ops, mcp_hub, exporter, deep_research, data_analyst, goal_agent, task_queue, skills_engine, gen_ui, reel_vault, secret_vault, teach_mode, screen_copilot, vision_ops, ambient_calendar, life_os, kai_bridge
+from . import config, bridge, llm_router, tools, db, reports, knowledge, browser_agent, telegram_bot, hybrid_router, dev_studio, hybrid_voice, creative_studio, business_ops, driving_mode, tts_engine, routines, memory_vault, system_ops, mcp_hub, exporter, deep_research, data_analyst, goal_agent, task_queue, skills_engine, gen_ui, reel_vault, secret_vault, teach_mode, screen_copilot, vision_ops, ambient_calendar, life_os, kai_bridge, kai_arena_hub
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 sessions = {}  # random session IDs, never the access token
@@ -116,6 +116,7 @@ async def lifespan(app):
     backup_scheduler = asyncio.create_task(system_ops.backup_scheduler())
     observer = bridge.start(asyncio.get_running_loop(), broadcast)
     app.state.observer = observer
+    await kai_arena_hub.recover()
     yield
     observer.stop(); observer.join(timeout=5)
     reminder_task.cancel(); report_scheduler.cancel(); routine_scheduler.cancel(); backup_scheduler.cancel()
@@ -126,6 +127,7 @@ async def lifespan(app):
     await task_queue.shutdown()
     await goal_agent.cancel_all(); await deep_research.cancel_all()
     await mcp_hub.cancel_all()
+    await kai_arena_hub.cancel_all()
     await asyncio.gather(mcp_discovery,return_exceptions=True)
     await routines.cancel_all()
     await asyncio.gather(reminder_task, report_scheduler, routine_scheduler, backup_scheduler, return_exceptions=True)
@@ -136,12 +138,14 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(kai_bridge.router)
+app.include_router(kai_arena_hub.arena_hub_router)
+kai_arena_hub.router.mount_static(app)
 
 @app.middleware('http')
 async def security(request: Request, call_next):
     path = request.url.path
     if path.startswith('/api/') and path != '/api/webhooks/leads':
-        native_scope=path.startswith(('/api/driving/','/api/vision/','/api/ambient/','/api/calendar/','/api/life/','/api/ops/','/api/kai-bridge')) or path in ('/api/chat','/api/voice/status','/api/voice/synthesize','/api/copilot/show-talk')
+        native_scope=path.startswith(('/api/driving/','/api/vision/','/api/ambient/','/api/calendar/','/api/life/','/api/ops/','/api/kai-bridge','/api/arena-hub')) or path in ('/api/chat','/api/voice/status','/api/voice/synthesize','/api/copilot/show-talk')
         auth=request.headers.get('authorization','')
         bearer=False
         if native_scope and auth:
@@ -178,7 +182,15 @@ async def security(request: Request, call_next):
     response.headers['X-Frame-Options'] = 'DENY'
     response.headers['Referrer-Policy'] = 'no-referrer'
     response.headers.setdefault('Cache-Control', 'no-store')
-    response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    # Arena playable HTML uses inline <script>/<style>; do not clobber with the app-shell CSP.
+    if path.startswith('/arena-previews/'):
+        response.headers['Content-Security-Policy'] = (
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+            "img-src data: blob:; media-src data: blob:; connect-src 'none'; object-src 'none'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        )
+    else:
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     return response
 
 class Login(BaseModel): token: str = Field(max_length=512)
@@ -906,7 +918,7 @@ async def approval(action_id: str, body: Decision):
     return {'ok': True}
 @app.post('/api/stop')
 async def stop():
-    tools.stop(); await screen_copilot.halt(); await teach_mode.shutdown(); await task_queue.pause_workers(); await goal_agent.cancel_all(); await deep_research.cancel_all(); await mcp_hub.cancel_all(); await routines.cancel_all(); await browser_agent.cancel_all();
+    tools.stop(); await screen_copilot.halt(); await teach_mode.shutdown(); await task_queue.pause_workers(); await goal_agent.cancel_all(); await deep_research.cancel_all(); await mcp_hub.cancel_all(); await routines.cancel_all(); await browser_agent.cancel_all(); await kai_arena_hub.cancel_all()
     await asyncio.to_thread(system_ops.audit,'user','emergency_stop','system','on')
     for task in list(creative_studio.comfy_tasks.values()): task.cancel()
     await broadcast({'type':'stopped'}); return {'ok':True}
@@ -917,7 +929,7 @@ async def local_emergency_stop(request: Request):
     supplied=request.headers.get('x-local-access-token','')
     if peer not in ('127.0.0.1','::1') or not hmac.compare_digest(supplied.encode(),config.TOKEN.encode()):
         raise HTTPException(403,'Local authorization required')
-    tools.stop(); await screen_copilot.halt(); await teach_mode.shutdown(); await task_queue.pause_workers(); await goal_agent.cancel_all(); await deep_research.cancel_all(); await mcp_hub.cancel_all(); await routines.cancel_all(); await browser_agent.cancel_all();
+    tools.stop(); await screen_copilot.halt(); await teach_mode.shutdown(); await task_queue.pause_workers(); await goal_agent.cancel_all(); await deep_research.cancel_all(); await mcp_hub.cancel_all(); await routines.cancel_all(); await browser_agent.cancel_all(); await kai_arena_hub.cancel_all()
     await asyncio.to_thread(system_ops.audit,'user','emergency_stop','system','on')
     for task in list(creative_studio.comfy_tasks.values()): task.cancel()
     await broadcast({'type':'stopped'})

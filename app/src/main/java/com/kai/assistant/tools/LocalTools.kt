@@ -172,6 +172,8 @@ class LocalToolRouter(private val context: Context) {
         is LocalCommand.SaveNote -> saveNote(command)
         LocalCommand.DailyBriefing -> briefing.speak()
         is LocalCommand.Books -> recordBooks(command)
+        // Arena Hub launch is async over the PC bridge — AssistantTurnProcessor runs it.
+        is LocalCommand.ArenaHubLaunch -> ToolResult.Unsupported("Arena Hub is started by the assistant.")
     }
 
     private fun recordBooks(command: LocalCommand.Books): ToolResult {

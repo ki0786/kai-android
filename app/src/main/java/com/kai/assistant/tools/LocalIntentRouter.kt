@@ -1,5 +1,6 @@
 package com.kai.assistant.tools
 
+import com.kai.assistant.arenahub.matchArenaHubIntent
 import com.kai.assistant.books.BooksAction
 import com.kai.assistant.books.BooksUtterance
 
@@ -7,6 +8,9 @@ import com.kai.assistant.books.BooksUtterance
  * Rule-based utterance → local phone command matcher.
  * Returns null when no phone action fits so the cloud path can handle the turn.
  * [phoneActionHint] covers commands that look like phone actions but miss a detail.
+ *
+ * Priority: phone + KGN books first; Arena Hub creative build/video/image/research next;
+ * then cloud / PC chat.
  */
 class LocalIntentRouter {
     fun match(utterance: String): LocalMatch? {
@@ -46,7 +50,17 @@ class LocalIntentRouter {
         matchYouTube(spoken)?.let { return it }
         matchMedia(text)?.let { return it }
         matchLaunchApp(text)?.let { return it }
+        // After local phone + KGN: creative Arena Hub intents execute immediately.
+        matchArenaHub(spoken)?.let { return it }
         return null
+    }
+
+    private fun matchArenaHub(spoken: String): LocalMatch? {
+        val spec = matchArenaHubIntent(spoken) ?: return null
+        return local(
+            LocalCommand.ArenaHubLaunch(idea = spec.idea, modality = spec.modality),
+            spec.spokenLabel,
+        )
     }
 
     private fun local(command: LocalCommand, label: String) = LocalMatch(
