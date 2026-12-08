@@ -89,9 +89,12 @@ def _shell_html(title: str, body_inner: str) -> str:
 
 def write_text_preview(job_dir: Path, markdown: str, title: str = 'Text result') -> Path:
     """Public HTML render of text markdown (no Bearer) under preview/index.html."""
+    from .text_clean import clean_arena_text
+
     preview = Path(job_dir) / 'preview'
     preview.mkdir(parents=True, exist_ok=True)
-    body = f'<p class="meta">Text result</p><pre>{html.escape(markdown or "")}</pre>'
+    cleaned = clean_arena_text(markdown or '') or (markdown or '')
+    body = f'<p class="meta">Text result</p><pre>{html.escape(cleaned)}</pre>'
     (preview / 'index.html').write_text(_shell_html(title, body), encoding='utf-8')
     return preview
 

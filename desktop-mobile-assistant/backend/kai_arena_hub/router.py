@@ -279,7 +279,7 @@ def _telegram_public_base() -> str:
 
 
 async def _telegram_complete(j: dict) -> None:
-    """Notify owner with full Tailscale preview URL, Open button, and media under 50MB."""
+    """Short done notice + public preview button. Never attach noisy .md/.json chrome dumps."""
     try:
         from backend import config, telegram_bot, tools
 
@@ -289,10 +289,9 @@ async def _telegram_complete(j: dict) -> None:
             return
         if j.get('status') != 'completed':
             # Still notify failures with idea + error, no broken preview button.
-            err = (j.get('error') or j.get('message') or '')[:300]
+            err = (j.get('error') or j.get('message') or '')[:180]
             await telegram_bot.send(
-                f"Arena Hub {j.get('status')}: {j.get('idea', '')[:180]}\n"
-                f"Job: {j.get('id')}\n{err}"
+                f"Arena failed: {j.get('idea', '')[:120]}\n{err}".strip()
             )
             return
 
@@ -302,71 +301,57 @@ async def _telegram_complete(j: dict) -> None:
         preview = f'{base}/arena-previews/{jid}/' if (j.get('preview_dir') or j.get('files')) else ''
         mode = (j.get('mode') or '').lower()
         open_label = {
-            'text': '▶ Open Text Preview',
-            'image': '▶ Open Image Preview',
-            'video': '▶ Open Video Preview',
-            'agent': '▶ Open Live Preview',
+            'text': '▶ Open Preview',
+            'image': '▶ Open Image',
+            'video': '▶ Open Video',
+            'agent': '▶ Open Preview',
         }.get(mode, '▶ Open Preview')
-        # Optional authenticated artifact links for PC clients (phone uses public preview).
-        file_links = []
-        for name in j.get('files') or []:
-            lower = str(name).lower()
-            if lower.endswith(('.zip', '.mp4', '.png', '.jpg', '.jpeg', '.webp')):
-                file_links.append(f'{base}/api/arena-hub/jobs/{jid}/download/{name}')
 
-        lines = [
-            f"Arena Hub completed: {j.get('idea', '')[:180]}",
-            f"Mode: {j.get('mode')} · job: {jid}",
-        ]
+        idea = (j.get('idea') or '').strip()[:120]
+        lines = [f'Done: {idea}' if idea else 'Done.']
         if preview:
-            lines.append('Preview (public, full URL):')
             lines.append(preview)
-        if file_links:
-            lines.append('Authenticated download (PC / app with token):')
-            lines.extend(file_links[:4])
 
         markup = None
         if preview:
             markup = telegram_bot.url_buttons([[(open_label, preview)]])
         await telegram_bot.send('\n'.join(lines), markup)
 
+        # Attach media only — never response.md / report.md / response.json chrome dumps.
         chat_id = config.TELEGRAM_CHAT_ID
         limit = 50 * 1024 * 1024
         for name in j.get('files') or []:
+            lower = str(name).lower()
+            if lower.endswith(('.md', '.json', '.txt', '.html', '.css', '.js')):
+                continue
+            if not lower.endswith(('.png', '.jpg', '.jpeg', '.webp', '.mp4', '.zip')):
+                continue
             path = folder(j) / name
             if not path.is_file():
                 continue
             size = path.stat().st_size
             if size <= 0 or size > limit:
                 continue
-            lower = name.lower()
             with path.open('rb') as f:
                 if lower.endswith(('.png', '.jpg', '.jpeg', '.webp')):
                     await telegram_bot.call(
                         'sendPhoto',
-                        {'chat_id': chat_id, 'caption': f'Arena image · {jid}'},
+                        {'chat_id': chat_id, 'caption': 'Arena image'},
                         files={'photo': (path.name, f, mimetypes.guess_type(name)[0] or 'image/png')},
                         timeout=60,
                     )
                 elif lower.endswith('.mp4'):
                     await telegram_bot.call(
                         'sendVideo',
-                        {'chat_id': chat_id, 'caption': f'Arena video · {jid}'},
+                        {'chat_id': chat_id, 'caption': 'Arena video'},
                         files={'video': (path.name, f, 'video/mp4')},
                         timeout=120,
                     )
-                elif lower.endswith('.zip') or j.get('mode') == 'agent':
+                elif lower.endswith('.zip'):
                     await telegram_bot.call(
                         'sendDocument',
-                        {'chat_id': chat_id, 'caption': f'Arena package · {jid}'},
+                        {'chat_id': chat_id, 'caption': 'Arena package'},
                         files={'document': (path.name, f, 'application/zip')},
-                        timeout=60,
-                    )
-                else:
-                    await telegram_bot.call(
-                        'sendDocument',
-                        {'chat_id': chat_id, 'caption': f'Arena file · {jid}'},
-                        files={'document': (path.name, f, mimetypes.guess_type(name)[0] or 'application/octet-stream')},
                         timeout=60,
                     )
             break
