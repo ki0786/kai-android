@@ -12,6 +12,18 @@ import com.kai.assistant.data.SessionMessageStore
 import com.kai.assistant.data.SettingsRepository
 import com.kai.assistant.pcbridge.PcBridgeClient
 import com.kai.assistant.pcbridge.PcBridgePrefs
+import com.kai.assistant.standalone.BrainCapability
+import com.kai.assistant.standalone.BrainMessage
+import com.kai.assistant.standalone.BrainRequest
+import com.kai.assistant.standalone.BrainRouteMode
+import com.kai.assistant.standalone.GeminiDirectClient
+import com.kai.assistant.standalone.HybridBrainRouter
+import com.kai.assistant.standalone.LAPTOP_OFFLINE
+import com.kai.assistant.standalone.PhoneRouteTarget
+import com.kai.assistant.standalone.StandaloneBrainPrefs
+import com.kai.assistant.standalone.isWindowsOnlyIntent
+import com.kai.assistant.standalone.local.LocalLiteRtBrain
+import com.kai.assistant.standalone.resolvePhoneFirstRoute
 import com.kai.assistant.tools.AccessibilityTarget
 import com.kai.assistant.tools.CallResolution
 import com.kai.assistant.tools.ContactMatcher
@@ -105,7 +117,12 @@ class AssistantTurnProcessor(
     private val pcBridge: PcBridgeClient = PcBridgeClient(context.applicationContext),
     private val pcPrefs: PcBridgePrefs = PcBridgePrefs(context.applicationContext),
     private val arenaHub: ArenaHubClient = ArenaHubClient(pcPrefs),
+    private val standalonePrefs: StandaloneBrainPrefs = StandaloneBrainPrefs(context.applicationContext),
+    private val geminiDirect: GeminiDirectClient = GeminiDirectClient.fromPrefs(standalonePrefs),
+    private val localBrain: LocalLiteRtBrain? =
+        (context.applicationContext as? com.kai.assistant.KaiApplication)?.localLiteRtBrain,
 ) {
+    private val appContext = context.applicationContext
     private val memory get() = tools.memoryStore()
     fun ingestUserText(text: String, deviceOnly: Boolean = false): ChatMessage {
         val message = ChatMessage(
@@ -744,8 +761,18 @@ class AssistantTurnProcessor(
     }
 
     private suspend fun launchArenaHub(command: LocalCommand.ArenaHubLaunch): TurnOutcome {
-        if (!pcPrefs.isConfigured()) {
-            val reply = "Set the Tailscale PC bridge URL and access token in Settings, then try again."
+        val phoneRoute = resolvePhoneFirstRoute(
+            standalonePhoneMode = standalonePrefs.standalonePhoneMode,
+            windowsOnly = true,
+            laptopReachable = pcPrefs.isConfigured(),
+            hasStandaloneBrain = standalonePrefs.hasGeminiKey(),
+        )
+        if (phoneRoute.message == LAPTOP_OFFLINE || !pcPrefs.isConfigured()) {
+            val reply = if (!pcPrefs.isConfigured()) {
+                "Set the Tailscale PC bridge URL and access token in Settings, then try again."
+            } else {
+                LAPTOP_OFFLINE
+            }
             remember(reply, deviceOnly = true)
             return TurnOutcome.LocalReady(reply)
         }
@@ -842,6 +869,76 @@ class AssistantTurnProcessor(
                 MessageRole.Assistant -> "assistant"
             }
             role to msg.text
+        }
+
+        val lastUser = history.lastOrNull { it.role == MessageRole.User }?.text.orEmpty()
+        val windowsOnly = isWindowsOnlyIntent(lastUser)
+        val phoneRoute = resolvePhoneFirstRoute(
+            standalonePhoneMode = standalonePrefs.standalonePhoneMode,
+            windowsOnly = windowsOnly,
+            laptopReachable = pcPrefs.isConfigured(),
+            hasStandaloneBrain = standalonePrefs.hasGeminiKey() || (localBrain?.let { true } == true),
+        )
+        if (windowsOnly && phoneRoute.message == LAPTOP_OFFLINE) {
+            remember(LAPTOP_OFFLINE, deviceOnly = true)
+            return TurnOutcome.CloudReady(reply = LAPTOP_OFFLINE, offline = true, spoken = LAPTOP_OFFLINE)
+        }
+
+        // Phone-first Standalone Brain: Gemini + optional local LiteRT, no PC required.
+        if (phoneRoute.target == PhoneRouteTarget.STANDALONE_BRAIN) {
+            val brainMessages = messages
+                .filter { it.first != "system" }
+                .map { (role, text) -> BrainMessage(role = role, text = text) }
+            val request = BrainRequest(
+                messages = brainMessages.ifEmpty {
+                    listOf(BrainMessage(role = "user", text = lastUser.ifBlank { "Hello" }))
+                },
+                systemInstruction = KAI_SYSTEM_PROMPT,
+                model = standalonePrefs.fastModel,
+            )
+            val networkOnline = withContext(Dispatchers.IO) {
+                try {
+                    val cm = appContext.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                        as android.net.ConnectivityManager
+                    val net = cm.activeNetwork ?: return@withContext false
+                    val caps = cm.getNetworkCapabilities(net) ?: return@withContext false
+                    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            val response = HybridBrainRouter.generate(
+                mode = standalonePrefs.brainRouteMode,
+                capability = BrainCapability.EVERYDAY_CHAT,
+                request = request,
+                local = localBrain,
+                cloud = if (standalonePrefs.hasGeminiKey()) geminiDirect else null,
+                networkOnline = networkOnline,
+            )
+            if (response.ok && response.text.isNotBlank()) {
+                val reply = fixCantActReply(response.text)
+                val badge = if (response.offlineBadge || standalonePrefs.brainRouteMode == BrainRouteMode.LOCAL_ONLY) {
+                    "\n\nOffline · Local AI"
+                } else {
+                    ""
+                }
+                val shown = reply + badge
+                SessionMessageStore.add(
+                    ChatMessage(role = MessageRole.Assistant, text = shown, deviceOnly = response.offlineBadge),
+                )
+                memory.recordTurn(role = "assistant", text = shown, allowSecret = false)
+                return TurnOutcome.CloudReady(
+                    reply = shown,
+                    offline = response.offlineBadge,
+                    spoken = reply,
+                )
+            }
+            // Fall through to PC/LAN hybrid if standalone brain failed and laptop may help.
+            if (!pcPrefs.isConfigured()) {
+                val err = response.error ?: BRAIN_OFFLINE
+                remember(err, deviceOnly = true)
+                return TurnOutcome.CloudReady(reply = err, offline = true, spoken = err)
+            }
         }
 
         // Local phone/KGN already unmatched — prefer PC bridge even when LAN :8000 is down.

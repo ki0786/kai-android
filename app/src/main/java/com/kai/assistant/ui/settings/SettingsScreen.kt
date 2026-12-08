@@ -54,6 +54,8 @@ import com.kai.assistant.data.SettingsRepository
 import com.kai.assistant.data.VoiceGender
 import com.kai.assistant.pcbridge.PcBridgeClient
 import com.kai.assistant.pcbridge.PcBridgePrefs
+import com.kai.assistant.standalone.ui.LocalOnPhoneModelSection
+import com.kai.assistant.standalone.ui.OnPhoneAiBrainSection
 import com.kai.assistant.tools.LocalToolRouter
 import com.kai.assistant.tools.MemoryKind
 import com.kai.assistant.tools.PersonalMemoryStore
@@ -427,6 +429,10 @@ fun SettingsScreen(
                 }
             }
 
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            OnPhoneAiBrainSection()
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            LocalOnPhoneModelSection()
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             SectionTitle("PC bridge (Tailscale)")
             Text(
