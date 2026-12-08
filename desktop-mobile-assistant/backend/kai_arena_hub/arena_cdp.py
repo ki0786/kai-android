@@ -12,6 +12,7 @@ import httpx
 from playwright.async_api import async_playwright
 
 from .arena_selectors import CHALLENGE_TEXT, MOCK_URLS, SELECTORS, URLS
+from .text_clean import clean_arena_text
 
 
 class ArenaUnavailable(Exception):
@@ -206,6 +207,64 @@ async def _capture_result_media(page, job, folder) -> list[str] | None:
     return None
 
 
+async def _extract_text_answer(page) -> str | None:
+    """Prefer Assistant A/B message bodies over full-page chrome dumps."""
+    try:
+        scraped = await page.evaluate(
+            """() => {
+                const labels = Array.from(document.querySelectorAll('body *'))
+                    .filter(el => {
+                        const t = (el.childNodes && el.childNodes.length === 1
+                            ? (el.textContent || '')
+                            : '').trim();
+                        return /^Assistant\\s+[AB]$/i.test(t);
+                    });
+                const blocks = [];
+                for (const labelEl of labels) {
+                    const label = (labelEl.textContent || '').trim();
+                    let root = labelEl.parentElement || labelEl;
+                    // Climb a few levels to the battle card root.
+                    for (let i = 0; i < 4 && root.parentElement; i++) {
+                        const sibs = root.parentElement.querySelectorAll
+                            ? root.parentElement.querySelectorAll('*')
+                            : [];
+                        // Prefer a container that has substantial text beyond the label.
+                        if ((root.innerText || '').length > label.length + 80) break;
+                        root = root.parentElement;
+                    }
+                    const text = (root.innerText || '').trim();
+                    if (text.length > label.length + 20) {
+                        blocks.push(text);
+                    }
+                }
+                if (blocks.length) return blocks.join('\\n\\n');
+                const msgs = Array.from(document.querySelectorAll(
+                    '[data-response], [data-testid="assistant-message"], [data-role="assistant"], '
+                    + 'article[data-message], .assistant-message, [data-testid*="assistant"], '
+                    + '[class*="assistant-message"], [data-testid*="message-content"], '
+                    + '[class*="MessageContent"], [class*="markdown"], main article, [role="article"]'
+                ));
+                const parts = [];
+                for (const el of msgs) {
+                    const t = (el.innerText || '').trim();
+                    if (t.length >= 40) parts.push(t);
+                }
+                // Deduplicate nested duplicates by keeping longest unique-ish chunks.
+                const uniq = [];
+                for (const p of parts.sort((a, b) => b.length - a.length)) {
+                    if (!uniq.some(u => u.includes(p) || p.includes(u))) uniq.push(p);
+                }
+                return uniq.slice(0, 2).join('\\n\\n') || '';
+            }"""
+        )
+    except Exception:
+        scraped = ''
+    cleaned = clean_arena_text(str(scraped or ''))
+    if len(cleaned) >= 40:
+        return cleaned
+    return None
+
+
 async def _wait_artifact(page, job, folder, update, timeout_ms: float):
     """Poll for download/response/media while re-checking challenge overlays."""
     loop = asyncio.get_running_loop()
@@ -224,13 +283,26 @@ async def _wait_artifact(page, job, folder, update, timeout_ms: float):
         if saw_generating:
             idle_ticks += 1
         if job['mode'] == 'text':
-            response = page.locator(SELECTORS['response']).last
-            if await response.count() and await response.is_visible():
-                return ('text', response)
             if (saw_generating and idle_ticks >= 2) or ('/c/' in (page.url or '') and idle_ticks >= 3):
+                extracted = await _extract_text_answer(page)
+                if extracted:
+                    return ('text_body', extracted)
+                response = page.locator(SELECTORS['response']).last
+                if await response.count() and await response.is_visible():
+                    return ('text', response)
                 body = (await page.inner_text('body')).strip()
                 if len(body) > 40:
                     return ('text_body', body)
+            else:
+                response = page.locator(SELECTORS['response']).last
+                if await response.count() and await response.is_visible():
+                    # Only accept early if it already looks like a real answer (not chrome).
+                    try:
+                        sample = clean_arena_text(await response.inner_text())
+                    except Exception:
+                        sample = ''
+                    if len(sample) >= 40:
+                        return ('text', response)
         else:
             link = page.locator(SELECTORS['download']).first
             if await link.count():
@@ -305,7 +377,7 @@ async def execute(job, folder, update, wait_resume):
                 timeout = float(os.getenv('ARENA_TIMEOUT_SECONDS', '600')) * 1000
                 kind, payload = await _wait_artifact(page, job, folder, update, timeout)
                 if kind == 'text':
-                    text = await payload.inner_text()
+                    text = clean_arena_text(await payload.inner_text())
                     (folder / 'response.md').write_text(text, encoding='utf-8')
                     (folder / 'response.json').write_text(
                         json.dumps({'content': text}, ensure_ascii=False, indent=2),
@@ -313,7 +385,7 @@ async def execute(job, folder, update, wait_resume):
                     )
                     return ['response.md', 'response.json']
                 if kind == 'text_body':
-                    text = str(payload)
+                    text = clean_arena_text(str(payload))
                     (folder / 'response.md').write_text(text, encoding='utf-8')
                     (folder / 'response.json').write_text(
                         json.dumps({'content': text}, ensure_ascii=False, indent=2),

@@ -59,7 +59,11 @@ SELECTORS = {
     'response': (
         '[data-response], [data-testid="assistant-message"], [data-role="assistant"], '
         'article[data-message], .assistant-message, '
-        '[data-testid*="assistant"], [class*="assistant-message"]'
+        '[data-testid*="assistant"], [class*="assistant-message"], '
+        # Arena battle / compare cards (Assistant A/B).
+        '[data-testid*="response"], [data-testid*="message-content"], '
+        '[class*="MessageContent"], [class*="markdown"], '
+        'main article, [role="article"]'
     ),
     # Cloudflare Turnstile / login walls / rate-limit overlays (CSS only).
     # Do NOT include ambient g-recaptcha-response — it is always in the DOM.

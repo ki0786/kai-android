@@ -331,13 +331,79 @@ async def test_telegram_complete_uses_public_base_url(tmp_path, monkeypatch):
     assert sent, 'expected a Telegram message'
     text = sent[0]['text']
     preview_url = f'https://kaif.tail1a52c8.ts.net/arena-previews/{jid}/'
+    assert text.startswith('Done:')
+    assert 'build a puzzle' in text
     assert preview_url in text
     assert '127.0.0.1' not in text
+    assert 'Mode:' not in text
+    assert 'Authenticated download' not in text
     assert jid in text  # full job id, not truncated in the URL line
     markup = sent[0]['markup']
     assert markup and markup['inline_keyboard'][0][0]['url'] == preview_url
-    assert markup['inline_keyboard'][0][0]['text'] == '▶ Open Live Preview'
+    assert markup['inline_keyboard'][0][0]['text'] == '▶ Open Preview'
     assert any(c['method'] == 'sendDocument' for c in calls)
+
+
+@pytest.mark.asyncio
+async def test_telegram_text_job_skips_md_attachment(tmp_path, monkeypatch):
+    """Text completions: short Done + preview button; never attach response.md chrome."""
+    from backend import telegram_bot, tools
+    from backend.kai_arena_hub import router as hub
+
+    monkeypatch.setenv('PUBLIC_BASE_URL', 'https://kaif.tail1a52c8.ts.net')
+    monkeypatch.setenv('KAI_SUPPRESS_TELEGRAM', '0')
+    monkeypatch.delenv('PYTEST_CURRENT_TEST', raising=False)
+    monkeypatch.setattr(hub, 'root', lambda: tmp_path)
+    (tmp_path / 'arena_jobs').mkdir(parents=True)
+
+    jid = 'fedcba9876543210fedcba9876543210'
+    job_dir = tmp_path / 'arena_jobs' / f'{jid}_ad'
+    job_dir.mkdir(parents=True)
+    (job_dir / 'preview').mkdir()
+    (job_dir / 'preview' / 'index.html').write_text('<html>ad</html>', encoding='utf-8')
+    (job_dir / 'response.md').write_text(
+        'New Chat\nLeaderboard\nAssistant A\n\nReal furniture ad copy.\n',
+        encoding='utf-8',
+    )
+
+    job = {
+        'id': jid,
+        'job_id': jid,
+        'idea': 'Write a short furniture ad',
+        'slug': 'ad',
+        'mode': 'text',
+        'status': 'completed',
+        'stage': 'completed',
+        'preview_dir': 'preview',
+        'preview_url': f'/arena-previews/{jid}/',
+        'files': ['response.md', 'response.json'],
+        'logs': [],
+    }
+
+    sent = []
+    calls = []
+
+    async def fake_send(text, markup=None):
+        sent.append({'text': text, 'markup': markup})
+
+    async def fake_call(method, payload=None, files=None, timeout=35):
+        calls.append({'method': method, 'has_files': bool(files)})
+        return {'ok': True}
+
+    monkeypatch.setattr(telegram_bot, 'notifications_suppressed', lambda: False)
+    monkeypatch.setattr(telegram_bot, 'configured', lambda: True)
+    monkeypatch.setattr(telegram_bot, 'send', fake_send)
+    monkeypatch.setattr(telegram_bot, 'call', fake_call)
+    monkeypatch.setattr(tools, 'stopped', False)
+
+    await hub._telegram_complete(job)
+
+    assert sent
+    assert sent[0]['text'].startswith('Done:')
+    assert 'New Chat' not in sent[0]['text']
+    assert 'Leaderboard' not in sent[0]['text']
+    assert f'https://kaif.tail1a52c8.ts.net/arena-previews/{jid}/' in sent[0]['text']
+    assert not calls, 'text jobs must not attach response.md / json'
 
 
 def test_text_job_public_preview_no_auth(client):

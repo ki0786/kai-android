@@ -38,6 +38,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.kai.assistant.pcbridge.PcBridgePrefs
 import com.kai.assistant.voice.SpeechToTextManager
+import com.kai.assistant.voice.TextToSpeechManager
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,6 +59,7 @@ fun ArenaStudioCard(
     var statusLine by remember { mutableStateOf("Describe an idea, then Launch.") }
     var job by remember { mutableStateOf<ArenaJobSnapshot?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var announcedDoneJobId by remember { mutableStateOf<String?>(null) }
     val refUris = remember { mutableStateListOf<Uri>() }
 
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -99,21 +101,49 @@ fun ArenaStudioCard(
             onListeningChanged = { on -> listening = on },
         )
     }
-    DisposableEffect(speech) {
-        onDispose { speech.destroy() }
+    val doneSpeech = remember {
+        TextToSpeechManager(context = context)
+    }
+    DisposableEffect(speech, doneSpeech) {
+        onDispose {
+            speech.destroy()
+            doneSpeech.destroy()
+        }
+    }
+
+    fun announceCompleted(done: ArenaJobSnapshot) {
+        if (done.stage != ArenaStage.Completed) return
+        if (done.jobId.isBlank() || done.jobId == announcedDoneJobId) return
+        announcedDoneJobId = done.jobId
+        val preview = done.previewUrl ?: client.previewUrlFor(done.jobId)
+        statusLine = "Work is done. Opening preview."
+        openUrl(context, preview)
+        doneSpeech.speak("Work is done.")
     }
 
     LaunchedEffect(job?.jobId, job?.stage) {
         val active = job
-        if (active == null || active.stage.isTerminal) return@LaunchedEffect
+        if (active == null) return@LaunchedEffect
+        if (active.stage == ArenaStage.Completed) {
+            announceCompleted(active)
+            return@LaunchedEffect
+        }
+        if (active.stage.isTerminal) return@LaunchedEffect
         while (true) {
             delay(2_500)
             val id = job?.jobId ?: return@LaunchedEffect
-            if (job?.stage?.isTerminal == true) return@LaunchedEffect
+            if (job?.stage?.isTerminal == true) {
+                job?.let { announceCompleted(it) }
+                return@LaunchedEffect
+            }
             val result = client.getJob(id)
             if (result.ok && result.job != null) {
                 job = result.job
                 statusLine = humanJobLine(result.job)
+                if (result.job.stage == ArenaStage.Completed) {
+                    announceCompleted(result.job)
+                    return@LaunchedEffect
+                }
                 if (result.job.stage.isTerminal) return@LaunchedEffect
             } else if (!result.error.isNullOrBlank()) {
                 statusLine = result.error
@@ -335,14 +365,14 @@ fun ArenaStudioCard(
 
 private fun humanJobLine(job: ArenaJobSnapshot): String {
     val completedLine = when {
-        job.isPlayableApp -> "Completed. Open the playable preview or download the zip."
+        job.isPlayableApp -> "Work is done. Opening the playable preview."
         job.modality == ArenaModality.Text || !job.textUrl.isNullOrBlank() ->
-            "Completed. Open the text preview."
+            "Work is done. Opening the text preview."
         job.modality == ArenaModality.Image || job.imageUrls.isNotEmpty() ->
-            "Completed. Open the image preview."
+            "Work is done. Opening the image preview."
         job.modality == ArenaModality.Video || !job.videoUrl.isNullOrBlank() ->
-            "Completed. Open the video preview."
-        else -> "Completed. Open the preview."
+            "Work is done. Opening the video preview."
+        else -> "Work is done. Opening the preview."
     }
     val base = when (job.stage) {
         ArenaStage.Researching -> "Researching…"
