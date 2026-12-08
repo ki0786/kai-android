@@ -196,10 +196,11 @@ fun TextChatScreen(
 
     LaunchedEffect(accessRequest) {
         if (accessRequest != 0L) {
-            val intent = if (accessTarget == AccessibilityTarget.ScreenReader) {
-                ScreenReaderAccess.settingsIntent(context)
-            } else {
-                WhatsAppSendAccess.settingsIntent(context)
+            val intent = when (accessTarget) {
+                AccessibilityTarget.ScreenReader -> ScreenReaderAccess.settingsIntent(context)
+                AccessibilityTarget.UiAgent ->
+                    com.kai.assistant.uiagent.service.KaiUiAgentAccess.settingsIntent(context)
+                AccessibilityTarget.WhatsAppSend -> WhatsAppSendAccess.settingsIntent(context)
             }
             runCatching { context.startActivity(intent) }
         }

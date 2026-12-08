@@ -20,4 +20,6 @@
     <string name="hey_kai_toggle">Background Hey KAI</string>
     <string name="whatsapp_send_accessibility_description">After you ask KAI to send a WhatsApp message, this taps WhatsApp\'s Send button once. It does not read other apps or tap anything else.</string>
     <string name="screen_reader_accessibility_description">When you ask what is on your screen, KAI reads the visible text and controls once. It does not tap anything and does not send the screen to a server.</string>
+    <string name="ui_agent_accessibility_label">KAI Phone-Wide UI Agent</string>
+    <string name="ui_agent_accessibility_description">Lets KAI read on-screen controls and tap or type only while you run a Phone-Wide UI Agent goal. Password and UPI fields are redacted. Sensitive taps ask for Approve. A floating STOP control can cancel a run. Never used for business books.</string>
 </resources>

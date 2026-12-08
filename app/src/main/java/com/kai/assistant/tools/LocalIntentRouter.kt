@@ -50,9 +50,18 @@ class LocalIntentRouter {
         matchYouTube(spoken)?.let { return it }
         matchMedia(text)?.let { return it }
         matchLaunchApp(text)?.let { return it }
+        matchUiAgent(spoken)?.let { return it }
         // After local phone + KGN: creative Arena Hub intents execute immediately.
         matchArenaHub(spoken)?.let { return it }
         return null
+    }
+
+    private fun matchUiAgent(spoken: String): LocalMatch? {
+        val hit = com.kai.assistant.uiagent.UiAgentIntent.match(spoken) ?: return null
+        return local(
+            LocalCommand.UiAgentRun(goal = hit.goal, modeName = hit.mode.name),
+            hit.spokenLabel,
+        )
     }
 
     private fun matchArenaHub(spoken: String): LocalMatch? {

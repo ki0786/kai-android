@@ -169,6 +169,15 @@ sealed class LocalCommand {
         val idea: String,
         val modality: ArenaModality = ArenaModality.Auto,
     ) : LocalCommand()
+
+    /**
+     * Phone-wide UI Agent run (accessibility). Personal automation only —
+     * never touches business books.
+     */
+    data class UiAgentRun(
+        val goal: String,
+        val modeName: String = "General",
+    ) : LocalCommand()
 }
 
 enum class SettingsSection(val label: String) {
@@ -231,7 +240,8 @@ fun LocalCommand.staysOnDevice(): Boolean =
         this is LocalCommand.OpenMaps ||
         this is LocalCommand.OpenCamera ||
         this is LocalCommand.Books ||
-        this is LocalCommand.ArenaHubLaunch
+        this is LocalCommand.ArenaHubLaunch ||
+        this is LocalCommand.UiAgentRun
 
 fun LocalCommand.needsNotification(): Boolean = when (this) {
     is LocalCommand.StartTimer,

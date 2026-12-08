@@ -62,11 +62,18 @@ import com.kai.assistant.tools.WhatsAppSendAccess
 import com.kai.assistant.tools.toast
 import com.kai.assistant.ui.components.MicStatus
 import com.kai.assistant.ui.components.MicStatusChip
+import com.kai.assistant.uiagent.planner.GeminiUiPlannerClient
+import com.kai.assistant.uiagent.prefs.UiAgentPrefs
+import com.kai.assistant.uiagent.service.KaiUiAgentAccess
 import com.kai.assistant.voice.wake.WakePresence
 import com.kai.assistant.voice.wake.WakeRuntime
 import com.kai.assistant.voice.wake.keywordsThreshold
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,6 +101,16 @@ fun SettingsScreen(
     var pcToken by remember { mutableStateOf(pcPrefs.accessToken) }
     var pcStatus by remember { mutableStateOf("") }
     var pcTesting by remember { mutableStateOf(false) }
+    val uiAgentPrefs = remember(context) { UiAgentPrefs(context) }
+    var geminiKey by remember { mutableStateOf("") }
+    var geminiFastModel by remember { mutableStateOf(uiAgentPrefs.fastModel) }
+    var geminiProModel by remember { mutableStateOf(uiAgentPrefs.proModel) }
+    var geminiKeyStatus by remember { mutableStateOf(uiAgentPrefs.keyPresentLabel()) }
+    var geminiTesting by remember { mutableStateOf(false) }
+    var uiAgentRunsTick by remember { mutableLongStateOf(0L) }
+    var uiAgentPrefEnabled by remember { mutableStateOf(uiAgentPrefs.enabled) }
+    val uiAgentOn = KaiUiAgentAccess.isEnabled(context)
+    val overlayOn = android.provider.Settings.canDrawOverlays(context)
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -249,6 +266,133 @@ fun SettingsScreen(
                 TextButton(
                     onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
                 ) { Text("Request notifications") }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SectionTitle("Phone-Wide UI Agent & On-Phone Brain")
+            Text(
+                text = "Opt-in accessibility control across apps. Sensitive taps ask for Approve. " +
+                    "Password and UPI fields are redacted. Business books are never touched.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = if (uiAgentOn) "UI Agent accessibility: on" else "UI Agent accessibility: off",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            TextButton(
+                onClick = {
+                    runCatching { context.startActivity(KaiUiAgentAccess.settingsIntent(context)) }
+                },
+            ) { Text(if (uiAgentOn) "UI Agent accessibility settings" else "Turn on UI Agent accessibility") }
+            Text(
+                text = KaiUiAgentAccess.restrictedSettingsTip(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = if (overlayOn) {
+                    "Display over other apps: granted (STOP pill + Approve sheet)"
+                } else {
+                    "Display over other apps: needed for STOP and Approve"
+                },
+                style = MaterialTheme.typography.labelLarge,
+            )
+            TextButton(
+                onClick = {
+                    val intent = Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:${context.packageName}"),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intent) }
+                },
+            ) { Text(if (overlayOn) "Overlay settings" else "Allow display over other apps") }
+            OutlinedTextField(
+                value = geminiKey,
+                onValueChange = { geminiKey = it },
+                label = { Text("GEMINI_API_KEY") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+            )
+            OutlinedTextField(
+                value = geminiFastModel,
+                onValueChange = { geminiFastModel = it },
+                label = { Text("Fast model") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = geminiProModel,
+                onValueChange = { geminiProModel = it },
+                label = { Text("Pro model") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = {
+                        if (geminiKey.isNotBlank()) uiAgentPrefs.geminiApiKey = geminiKey
+                        uiAgentPrefs.fastModel = geminiFastModel
+                        uiAgentPrefs.proModel = geminiProModel
+                        geminiKey = ""
+                        geminiKeyStatus = uiAgentPrefs.keyPresentLabel()
+                    },
+                ) { Text("Save key & models") }
+                TextButton(
+                    enabled = !geminiTesting,
+                    onClick = {
+                        geminiTesting = true
+                        geminiKeyStatus = "Testing…"
+                        scope.launch {
+                            if (geminiKey.isNotBlank()) uiAgentPrefs.geminiApiKey = geminiKey
+                            uiAgentPrefs.fastModel = geminiFastModel
+                            val result = withContext(Dispatchers.IO) {
+                                GeminiUiPlannerClient(uiAgentPrefs).testKey()
+                            }
+                            geminiTesting = false
+                            geminiKey = ""
+                            geminiKeyStatus = result.fold(
+                                onSuccess = { it },
+                                onFailure = { "Key test failed: ${it.message ?: "error"}" },
+                            )
+                        }
+                    },
+                ) { Text(if (geminiTesting) "Testing…" else "Test Key") }
+            }
+            Text(geminiKeyStatus, style = MaterialTheme.typography.bodyMedium)
+            SettingsToggleRow(
+                title = "UI Agent enabled preference",
+                checked = uiAgentPrefEnabled,
+                onCheckedChange = { enabled ->
+                    uiAgentPrefs.enabled = enabled
+                    uiAgentPrefEnabled = enabled
+                },
+            )
+            Text(
+                text = "Recent runs",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            val runs = remember(uiAgentRunsTick) { uiAgentPrefs.recentRuns() }
+            if (runs.isEmpty()) {
+                Text(
+                    text = "No UI Agent runs yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                runs.take(8).forEach { run ->
+                    val whenText = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                        .format(Date(run.startedAtMs))
+                    Text(
+                        text = "$whenText · ${run.status} · ${run.mode} · ${run.steps} steps — ${run.goal.take(48)}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            TextButton(onClick = { uiAgentRunsTick = System.currentTimeMillis() }) {
+                Text("Refresh runs")
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
