@@ -21,10 +21,13 @@ import com.kai.assistant.standalone.HybridBrainRouter
 import com.kai.assistant.standalone.LAPTOP_OFFLINE
 import com.kai.assistant.standalone.PhoneRouteTarget
 import com.kai.assistant.standalone.StandaloneBrainPrefs
+import com.kai.assistant.standalone.evolution.EvolutionPrefs
+import com.kai.assistant.standalone.evolution.QuietPath
 import com.kai.assistant.standalone.isWindowsOnlyIntent
 import com.kai.assistant.standalone.local.LocalLiteRtBrain
 import com.kai.assistant.standalone.resolvePhoneFirstRoute
 import com.kai.assistant.tools.AccessibilityTarget
+import java.util.Calendar
 import com.kai.assistant.tools.CallResolution
 import com.kai.assistant.tools.ContactMatcher
 import com.kai.assistant.tools.LocalCommand
@@ -121,6 +124,7 @@ class AssistantTurnProcessor(
     private val geminiDirect: GeminiDirectClient = GeminiDirectClient.fromPrefs(standalonePrefs),
     private val localBrain: LocalLiteRtBrain? =
         (context.applicationContext as? com.kai.assistant.KaiApplication)?.localLiteRtBrain,
+    private val evolutionPrefs: EvolutionPrefs = EvolutionPrefs(context.applicationContext),
 ) {
     private val appContext = context.applicationContext
     private val memory get() = tools.memoryStore()
@@ -138,6 +142,12 @@ class AssistantTurnProcessor(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             return TurnOutcome.LocalReady("I didn't catch that. Try again.")
+        }
+        // Sleep-time consolidation / quiet hours: stay silent (NO_REPLY).
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (evolutionPrefs.shouldStayQuiet(hour)) {
+            ingestUserText(trimmed, deviceOnly = true)
+            return TurnOutcome.LocalReady(QuietPath.NO_REPLY)
         }
         refreshMemoryGate()
         val match = intentRouter.match(trimmed)

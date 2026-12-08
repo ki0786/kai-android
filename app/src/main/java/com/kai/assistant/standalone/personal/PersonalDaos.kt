@@ -43,12 +43,36 @@ interface EvoPreferenceDao {
 
     @Query("SELECT COALESCE(SUM(tokenEstimate), 0) FROM evo_preferences")
     suspend fun totalTokenEstimate(): Int
+
+    @Query("SELECT COALESCE(SUM(tokenEstimate), 0) FROM evo_preferences WHERE category = :category")
+    suspend fun tokenEstimateForCategory(category: String): Int
+
+    @Query("SELECT * FROM evo_preferences WHERE category = :category ORDER BY updatedAtMs DESC")
+    suspend fun byCategory(category: String): List<EvoPreferenceEntity>
+
+    @Query(
+        """
+        UPDATE evo_preferences
+        SET value = :value, updatedAtMs = :updatedAtMs, tokenEstimate = :tokenEstimate
+        WHERE `key` = :key
+        """,
+    )
+    suspend fun updateValue(key: String, value: String, tokenEstimate: Int, updatedAtMs: Long): Int
 }
 
 @Dao
 interface EvoApprovalDao {
     @Query("SELECT * FROM evo_approvals WHERE actionKey = :actionKey ORDER BY createdAtMs DESC LIMIT 1")
     suspend fun latest(actionKey: String): EvoApprovalEntity?
+
+    @Query(
+        """
+        SELECT * FROM evo_approvals
+        WHERE actionKey = :actionKey AND expiresAtMs IS NULL
+        ORDER BY createdAtMs DESC LIMIT 1
+        """,
+    )
+    suspend fun sticky(actionKey: String): EvoApprovalEntity?
 
     @Query(
         """
@@ -60,8 +84,24 @@ interface EvoApprovalDao {
     )
     suspend fun active(actionKey: String, nowMs: Long = System.currentTimeMillis()): EvoApprovalEntity?
 
+    @Query(
+        """
+        SELECT * FROM evo_approvals
+        WHERE decision = 'ask'
+          AND (expiresAtMs IS NULL OR expiresAtMs > :nowMs)
+        ORDER BY createdAtMs DESC
+        """,
+    )
+    suspend fun pendingAsks(nowMs: Long = System.currentTimeMillis()): List<EvoApprovalEntity>
+
+    @Query("SELECT * FROM evo_approvals WHERE decision = :decision ORDER BY createdAtMs DESC")
+    suspend fun byDecision(decision: String): List<EvoApprovalEntity>
+
     @Insert
     suspend fun insert(entity: EvoApprovalEntity): Long
+
+    @Query("UPDATE evo_approvals SET decision = :decision, expiresAtMs = :expiresAtMs WHERE id = :id")
+    suspend fun updateDecision(id: Long, decision: String, expiresAtMs: Long?): Int
 
     @Query("DELETE FROM evo_approvals WHERE expiresAtMs IS NOT NULL AND expiresAtMs <= :nowMs")
     suspend fun purgeExpired(nowMs: Long = System.currentTimeMillis()): Int

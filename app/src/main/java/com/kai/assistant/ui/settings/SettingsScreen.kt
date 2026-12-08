@@ -54,6 +54,8 @@ import com.kai.assistant.data.SettingsRepository
 import com.kai.assistant.data.VoiceGender
 import com.kai.assistant.pcbridge.PcBridgeClient
 import com.kai.assistant.pcbridge.PcBridgePrefs
+import com.kai.assistant.standalone.evolution.EvolutionPrefs
+import com.kai.assistant.standalone.ui.ApprovalAskCard
 import com.kai.assistant.standalone.ui.LocalOnPhoneModelSection
 import com.kai.assistant.standalone.ui.OnPhoneAiBrainSection
 import com.kai.assistant.tools.LocalToolRouter
@@ -433,6 +435,24 @@ fun SettingsScreen(
             OnPhoneAiBrainSection()
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             LocalOnPhoneModelSection()
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            ApprovalAskCard()
+            val evoPrefs = remember(context) { EvolutionPrefs(context) }
+            var quietOn by remember { mutableStateOf(evoPrefs.quietPathEnabled) }
+            SectionTitle("Sleep-time quiet path")
+            Text(
+                text = "During quiet hours (default 00:00–06:00) or while consolidation runs, KAI returns NO_REPLY and stays silent. Personal memory only — never biz books.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SettingsToggleRow(
+                title = "Quiet path enabled",
+                checked = quietOn,
+                onCheckedChange = {
+                    quietOn = it
+                    evoPrefs.quietPathEnabled = it
+                },
+            )
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             SectionTitle("PC bridge (Tailscale)")
             Text(

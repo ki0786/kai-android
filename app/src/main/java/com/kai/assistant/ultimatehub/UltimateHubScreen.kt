@@ -29,6 +29,7 @@ import com.kai.assistant.books.BooksStore
 import com.kai.assistant.books.toJson
 import com.kai.assistant.pcbridge.PcBridgeClient
 import com.kai.assistant.pcbridge.PcBridgePrefs
+import com.kai.assistant.standalone.ui.ApprovalAskCard
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -170,6 +171,8 @@ fun UltimateHubScreen(
         }
 
         ArenaStudioCard(prefs = prefs)
+
+        ApprovalAskCard()
 
         Text("Modules", style = MaterialTheme.typography.titleMedium)
         OutlinedButton(onClick = onOpenDriving, modifier = Modifier.fillMaxWidth()) {

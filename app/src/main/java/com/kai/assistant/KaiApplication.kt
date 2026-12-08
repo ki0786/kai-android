@@ -5,6 +5,7 @@ import com.kai.assistant.business.AutoReplySettings
 import com.kai.assistant.business.EnquiryStatusNotifier
 import com.kai.assistant.business.FollowUpScheduler
 import com.kai.assistant.data.SettingsRepository
+import com.kai.assistant.standalone.evolution.SleepTimeConsolidationWorker
 import com.kai.assistant.standalone.local.LocalLiteRtBrain
 import com.kai.assistant.standalone.personal.KaiPersonalDatabase
 import com.kai.assistant.tools.LocalClockAlarmScheduler
@@ -26,6 +27,7 @@ class KaiApplication : Application() {
         // Touch Room so kai_personal.db schema is ready; never opens biz books.
         KaiPersonalDatabase.get(this)
         localLiteRtBrain = LocalLiteRtBrain(this)
+        SleepTimeConsolidationWorker.schedule(this)
         TimerScheduler(this).restore()
         ReminderScheduler(this).restore()
         LocalClockAlarmScheduler(this).restore()
