@@ -75,6 +75,8 @@ import com.kai.assistant.ui.components.MicStatusChip
 import com.kai.assistant.ui.components.VoiceActivityIndicator
 import com.kai.assistant.voice.VoicePhase
 import com.kai.assistant.voice.VoiceSessionViewModel
+import com.kai.assistant.voice.toTurnState
+import androidx.compose.material3.FilterChip
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -233,8 +235,10 @@ fun VoiceSessionScreen(
         if (granted) start() else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    val holding = ui.phase == VoicePhase.Listening
-    val activeWave = ui.phase == VoicePhase.Listening || ui.phase == VoicePhase.Speaking
+    val holding = ui.phase == VoicePhase.Listening || ui.phase == VoicePhase.Interrupting
+    val activeWave = ui.phase == VoicePhase.Listening ||
+        ui.phase == VoicePhase.Speaking ||
+        ui.phase == VoicePhase.Interrupting
 
     ui.pendingConfirmation?.let { pending ->
         AlertDialog(
@@ -298,16 +302,43 @@ fun VoiceSessionScreen(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ReactiveOrb(
+                turnState = ui.phase.toTurnState(),
+                level = ui.orbLevel,
+                liveEye = ui.liveEyeActive,
+                size = 180.dp,
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             VoiceActivityIndicator(
                 active = activeWave,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(80.dp),
+                    .height(56.dp),
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            FilterChip(
+                selected = ui.liveEyeActive,
+                onClick = { viewModel.setLiveEyeEnabled(!ui.liveEyeActive) },
+                label = {
+                    Text(if (ui.liveEyeActive) "Live Eye on" else "Live Eye")
+                },
+            )
+            if (ui.liveEyeStatus.isNotBlank()) {
+                Text(
+                    text = ui.liveEyeStatus,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Text(
                 text = ui.statusLine,
@@ -345,7 +376,7 @@ fun VoiceSessionScreen(
 
             PushToTalkButton(
                 holding = holding,
-                enabled = ui.pendingConfirmation == null && ui.phase != VoicePhase.Processing,
+                enabled = ui.pendingConfirmation == null && ui.phase != VoicePhase.Thinking,
                 onHoldChanged = { isHolding ->
                     if (isHolding) {
                         talkAfterGrant = true
@@ -361,7 +392,7 @@ fun VoiceSessionScreen(
 
             TextButton(
                 onClick = { viewModel.interruptSpeech() },
-                enabled = ui.phase == VoicePhase.Speaking,
+                enabled = ui.phase == VoicePhase.Speaking || ui.phase == VoicePhase.Interrupting,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
