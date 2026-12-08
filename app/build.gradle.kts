@@ -133,6 +133,9 @@ dependencies {
     // On-device LLM runtime. Model weights are downloaded into filesDir/local_models — never APK.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.1")
 
+    // Skill Forge JS sandbox (JVM-safe; ClassShutter blocks Java interop).
+    implementation("org.mozilla:rhino:1.7.15")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
