@@ -277,11 +277,13 @@ fun ArenaStudioCard(
                     ) { Text("Resume") }
                 }
             }
-            val preview = active.previewUrl ?: client.previewUrlFor(active.jobId)
-            OutlinedButton(
-                onClick = { openUrl(context, preview) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Open Playable Preview") }
+            if (active.stage == ArenaStage.Completed || !active.previewUrl.isNullOrBlank()) {
+                val preview = active.previewUrl ?: client.previewUrlFor(active.jobId)
+                OutlinedButton(
+                    onClick = { openUrl(context, preview) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(active.previewButtonLabel()) }
+            }
             if (!active.videoUrl.isNullOrBlank()) {
                 OutlinedButton(
                     onClick = {
@@ -292,7 +294,8 @@ fun ArenaStudioCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Play video (mp4)") }
             }
-            if (active.imageUrls.isNotEmpty()) {
+            if (active.imageUrls.isNotEmpty() && active.modality != ArenaModality.Image) {
+                // Image modality uses public Open image preview; keep auth thumbs for mixed jobs.
                 Text("Images", style = MaterialTheme.typography.labelLarge)
                 active.imageUrls.take(6).forEachIndexed { index, url ->
                     TextButton(
@@ -310,14 +313,15 @@ fun ArenaStudioCard(
                     ) { Text("Preview image ${index + 1}") }
                 }
             }
-            if (!active.zipUrl.isNullOrBlank()) {
+            val zip = active.zipUrl
+            if (!zip.isNullOrBlank() && zip.contains(".zip", ignoreCase = true)) {
                 OutlinedButton(
                     onClick = {
                         scope.launch {
                             statusLine = openAuthenticatedArtifact(
                                 context,
                                 client,
-                                active.zipUrl,
+                                zip,
                                 "application/zip",
                             )
                         }
@@ -330,6 +334,16 @@ fun ArenaStudioCard(
 }
 
 private fun humanJobLine(job: ArenaJobSnapshot): String {
+    val completedLine = when {
+        job.isPlayableApp -> "Completed. Open the playable preview or download the zip."
+        job.modality == ArenaModality.Text || !job.textUrl.isNullOrBlank() ->
+            "Completed. Open the text preview."
+        job.modality == ArenaModality.Image || job.imageUrls.isNotEmpty() ->
+            "Completed. Open the image preview."
+        job.modality == ArenaModality.Video || !job.videoUrl.isNullOrBlank() ->
+            "Completed. Open the video preview."
+        else -> "Completed. Open the preview."
+    }
     val base = when (job.stage) {
         ArenaStage.Researching -> "Researching…"
         ArenaStage.PromptReady -> "Prompt ready…"
@@ -337,7 +351,7 @@ private fun humanJobLine(job: ArenaJobSnapshot): String {
         ArenaStage.Downloading -> "Downloading package…"
         ArenaStage.Packaging -> "Packaging…"
         ArenaStage.NeedsCaptcha -> "Needs captcha on the PC — Resume after you clear it."
-        ArenaStage.Completed -> "Completed. Open the playable preview or download the zip."
+        ArenaStage.Completed -> completedLine
         ArenaStage.Cancelled -> "Cancelled."
         ArenaStage.Failed -> job.error?.takeIf { it.isNotBlank() } ?: "Failed."
         ArenaStage.Queued -> "Queued…"

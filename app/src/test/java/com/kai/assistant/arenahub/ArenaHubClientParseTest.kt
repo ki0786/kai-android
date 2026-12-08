@@ -79,4 +79,37 @@ class ArenaHubClientParseTest {
         assertEquals(ArenaModality.App, ArenaModality.fromApi("game"))
         assertEquals(ArenaModality.App, ArenaModality.fromApi("agent"))
     }
+
+    @Test
+    fun textJobDoesNotTreatMdDownloadAsZip() {
+        val src = JSONObject()
+            .put("job_id", "ab883ae2eafb4281bcb492f597be1db4")
+            .put("stage", "completed")
+            .put("modality", "text")
+            .put("playable_url", "https://kaif.tail1a52c8.ts.net/arena-previews/ab883ae2eafb4281bcb492f597be1db4/")
+            .put(
+                "text_url",
+                "https://kaif.tail1a52c8.ts.net/api/arena-hub/jobs/ab883ae2eafb4281bcb492f597be1db4/download/response.md",
+            )
+            .put(
+                "download_url",
+                "https://kaif.tail1a52c8.ts.net/api/arena-hub/jobs/ab883ae2eafb4281bcb492f597be1db4/download/response.md",
+            )
+        // Mimic parseJob zip/text selection rules used by ArenaHubClient.
+        val zip = ArenaHubClient.firstUrl(src, "zip_url", "package_url", "zip")
+            ?: ArenaHubClient.firstUrl(src, "download_url")?.takeIf { it.contains(".zip", ignoreCase = true) }
+        val zipOk = zip?.takeIf { it.contains(".zip", ignoreCase = true) }
+        val text = ArenaHubClient.firstUrl(src, "text_url", "response_url")
+        assertEquals(null, zipOk)
+        assertTrue(text!!.endsWith("response.md"))
+        val snap = ArenaJobSnapshot(
+            jobId = "ab883ae2eafb4281bcb492f597be1db4",
+            stage = ArenaStage.Completed,
+            modality = ArenaModality.Text,
+            previewUrl = src.getString("playable_url"),
+            textUrl = text,
+        )
+        assertEquals("Open text preview", snap.previewButtonLabel())
+        assertFalse(snap.isPlayableApp)
+    }
 }

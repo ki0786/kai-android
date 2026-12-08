@@ -10,7 +10,12 @@ from pathlib import Path
 import httpx
 import pytest
 
-from backend.kai_arena_hub.packager import extract_zip, safe_path
+from backend.kai_arena_hub.packager import (
+    ensure_public_preview,
+    extract_zip,
+    find_text_markdown,
+    safe_path,
+)
 from backend.kai_arena_hub.researcher import detect_mode, research
 from tests.mock_arena_server import PNG
 
@@ -125,10 +130,24 @@ def test_mock_e2e(client, mode, extension):
         assert 'sandbox' not in csp
     if mode == 'video':
         assert b'ftyp' in d.content[:16]
+        assert j.get('preview_url')
+        assert client.get(j['preview_url']).status_code == 200
     if mode == 'image':
         assert d.content.startswith(b'\x89PNG')
+        assert j.get('preview_url')
+        assert client.get(j['preview_url']).status_code == 200
     if mode == 'text':
         assert client.get(f"/api/arena-hub/jobs/{j['id']}/download/response.json").status_code == 200
+        # Public HTML preview — phone browsers must not need Bearer.
+        assert j.get('preview_url') and j.get('playable_url')
+        assert j.get('zip_url') is None
+        assert j.get('download_url') is None
+        assert j.get('text_url')
+        p = client.get(j['preview_url'])
+        assert p.status_code == 200
+        assert 'text/html' in p.headers.get('content-type', '')
+        assert b'Bearer token required' not in p.content
+        assert b'Authentication required' not in p.content
 
 
 def test_captcha_webhook_fallback(client):
@@ -186,6 +205,16 @@ def test_direct_text(client):
     j = wait(client, r.json()['job_id'])
     assert j['status'] == 'completed'
     assert 'report.json' in j['files']
+    assert 'report.md' in j['files']
+    # Direct/CDP-fallback writes report.md (not response.md) — still public HTML.
+    assert j.get('preview_dir') == 'preview'
+    assert j.get('preview_url') and j.get('playable_url')
+    anon = client.get(j['preview_url'])
+    assert anon.status_code == 200
+    assert 'text/html' in anon.headers.get('content-type', '')
+    assert b'<pre>' in anon.content
+    assert b'Preview unavailable' not in anon.content
+    assert b'Authentication required' not in anon.content
 
 
 def test_direct_media_truthful_failure(client):
@@ -309,6 +338,58 @@ async def test_telegram_complete_uses_public_base_url(tmp_path, monkeypatch):
     assert markup and markup['inline_keyboard'][0][0]['url'] == preview_url
     assert markup['inline_keyboard'][0][0]['text'] == '▶ Open Live Preview'
     assert any(c['method'] == 'sendDocument' for c in calls)
+
+
+def test_text_job_public_preview_no_auth(client):
+    """Text completions expose /arena-previews HTML, not Bearer-only download as the Open URL."""
+    r = client.post(
+        '/api/arena-hub/jobs',
+        json={'idea': 'Write a short furniture ad', 'mode': 'text', 'execution_mode': 'mock'},
+    )
+    j = wait(client, r.json()['job_id'])
+    assert j['status'] == 'completed'
+    assert j['mode'] == 'text'
+    assert j.get('preview_dir') == 'preview'
+    assert j['preview_url'].endswith(f"/arena-previews/{j['id']}/")
+    assert 'playable_url' in j and j['playable_url'].startswith('http')
+    assert j.get('download_url') is None
+    assert j.get('zip_url') is None
+    anon = client.get(j['preview_url'])
+    assert anon.status_code == 200
+    assert b'<pre>' in anon.content
+    assert b'Authentication required' not in anon.content
+
+
+def test_find_text_markdown_prefers_response_then_report(tmp_path):
+    job_dir = tmp_path / 'job'
+    job_dir.mkdir()
+    (job_dir / 'report.md').write_text('from fallback', encoding='utf-8')
+    assert find_text_markdown(job_dir, ['report.md']).name == 'report.md'
+    (job_dir / 'response.md').write_text('from arena', encoding='utf-8')
+    assert find_text_markdown(job_dir, ['report.md', 'response.md']).name == 'response.md'
+
+
+def test_ensure_public_preview_from_report_md(tmp_path):
+    """CDP-fallback / direct_api jobs only have report.md — still write preview/index.html."""
+    job_dir = tmp_path / 'def8618ff1e645e4a2b0f52d0389294c_furniture'
+    job_dir.mkdir()
+    body = '# Furniture ad\n\nCozy Haven — dinner is over, style begins.'
+    (job_dir / 'report.md').write_text(body, encoding='utf-8')
+    (job_dir / 'report.json').write_text('{"content":"x"}', encoding='utf-8')
+    job = {
+        'id': 'def8618ff1e645e4a2b0f52d0389294c',
+        'idea': 'Make me a small ad for furniture',
+        'mode': 'text',
+        'detected_mode': 'text',
+        'status': 'completed',
+        'files': ['report.md', 'report.json'],
+    }
+    assert ensure_public_preview(job_dir, job) == 'preview'
+    index = job_dir / 'preview' / 'index.html'
+    assert index.is_file()
+    html = index.read_text(encoding='utf-8')
+    assert 'Cozy Haven' in html
+    assert '<pre>' in html
 
 
 def test_telegram_suppressed_during_pytest():
