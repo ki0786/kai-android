@@ -53,7 +53,7 @@ sealed class ToolResult {
     data class NeedsPhoto(val message: String, val useBackend: Boolean) : ToolResult()
 }
 
-enum class AccessibilityTarget { WhatsAppSend, ScreenReader }
+enum class AccessibilityTarget { WhatsAppSend, ScreenReader, UiAgent }
 
 class LocalToolRouter(private val context: Context) {
     private val flashlight = FlashlightTool(context)
@@ -174,6 +174,8 @@ class LocalToolRouter(private val context: Context) {
         is LocalCommand.Books -> recordBooks(command)
         // Arena Hub launch is async over the PC bridge — AssistantTurnProcessor runs it.
         is LocalCommand.ArenaHubLaunch -> ToolResult.Unsupported("Arena Hub is started by the assistant.")
+        // UI Agent runs are async (SafetyGate overlays + planner). AssistantTurnProcessor runs them.
+        is LocalCommand.UiAgentRun -> ToolResult.Unsupported("UI Agent is started by the assistant.")
     }
 
     private fun recordBooks(command: LocalCommand.Books): ToolResult {

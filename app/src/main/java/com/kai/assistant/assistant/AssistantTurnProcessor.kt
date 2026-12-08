@@ -106,6 +106,7 @@ class AssistantTurnProcessor(
     private val pcPrefs: PcBridgePrefs = PcBridgePrefs(context.applicationContext),
     private val arenaHub: ArenaHubClient = ArenaHubClient(pcPrefs),
 ) {
+    private val appContext = context.applicationContext
     private val memory get() = tools.memoryStore()
     fun ingestUserText(text: String, deviceOnly: Boolean = false): ChatMessage {
         val message = ChatMessage(
@@ -614,6 +615,9 @@ class AssistantTurnProcessor(
         if (match.command is LocalCommand.ArenaHubLaunch) {
             return launchArenaHub(match.command)
         }
+        if (match.command is LocalCommand.UiAgentRun) {
+            return launchUiAgent(match.command)
+        }
         val result = withContext(Dispatchers.IO) {
             tools.execute(match.command)
         }
@@ -741,6 +745,29 @@ class AssistantTurnProcessor(
     private fun rememberReady(text: String, deviceOnly: Boolean): TurnOutcome {
         remember(text, deviceOnly)
         return TurnOutcome.LocalReady(text)
+    }
+
+    private suspend fun launchUiAgent(command: LocalCommand.UiAgentRun): TurnOutcome {
+        val access = com.kai.assistant.uiagent.service.KaiUiAgentAccess
+        if (!access.isEnabled(appContext)) {
+            val tip = access.restrictedSettingsTip()
+            val explanation = "Turn on Phone-Wide UI Agent in Accessibility settings. $tip"
+            remember(explanation, deviceOnly = true)
+            return TurnOutcome.NeedsAccessibilitySettings(
+                explanation = explanation,
+                target = AccessibilityTarget.UiAgent,
+            )
+        }
+        val mode = runCatching {
+            com.kai.assistant.uiagent.UiAgentMode.valueOf(command.modeName)
+        }.getOrDefault(com.kai.assistant.uiagent.UiAgentMode.General)
+        val runner = com.kai.assistant.uiagent.UiAgentRunner(appContext)
+        val result = runner.run(
+            com.kai.assistant.uiagent.UiAgentRunRequest(goal = command.goal, mode = mode),
+        )
+        val reply = result.summary.ifBlank { result.status.name }
+        remember(reply, deviceOnly = true)
+        return TurnOutcome.LocalReady(reply)
     }
 
     private suspend fun launchArenaHub(command: LocalCommand.ArenaHubLaunch): TurnOutcome {

@@ -158,6 +158,18 @@
                 android:resource="@xml/screen_reader_accessibility" />
         </service>
         <service
+            android:name=".uiagent.service.KaiAccessibilityService"
+            android:exported="true"
+            android:label="@string/ui_agent_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/kai_ui_agent_accessibility" />
+        </service>
+        <service
             android:name=".tools.ScreenshotCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
