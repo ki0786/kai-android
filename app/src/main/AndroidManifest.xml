@@ -115,6 +115,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.KAI"
         android:usesCleartextTraffic="true">
+        <!-- LiteRT-LM GPU backend optional natives -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -135,6 +138,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".standalone.arena.ArenaPreviewActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KAI"
+            android:windowSoftInputMode="adjustResize" />
         <service
             android:name=".tools.WhatsAppSendAccessibilityService"
             android:exported="true"

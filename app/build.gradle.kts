@@ -1,9 +1,11 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.kapt")
 }
 
 val localProperties = Properties().apply {
@@ -31,6 +33,11 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // LiteRT-LM ships arm64 natives; keep APK lean for the Vivo target.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+
         buildConfigField(
             "String",
             "KAI_API_BASE_URL",
@@ -53,10 +60,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -69,6 +72,22 @@ android {
         jniLibs {
             pickFirsts += setOf("lib/**/libc++_shared.so")
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+// LiteRT-LM pulls kotlin-stdlib 2.4 metadata; Room kapt can only read ≤2.3. Keep stdlib on 2.3.0.
+configurations.configureEach {
+    resolutionStrategy {
+        force("org.jetbrains.kotlin:kotlin-stdlib:2.3.0")
+        force("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.3.0")
+        force("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.3.0")
+        force("org.jetbrains.kotlin:kotlin-reflect:2.3.0")
     }
 }
 
@@ -102,10 +121,30 @@ dependencies {
     implementation("com.github.k2-fsa:sherpa-onnx:v1.12.18")
     implementation("org.apache.commons:commons-compress:1.27.1")
 
+    // Phone Standalone personal store (never touches kai_books / biz_*).
+    // Room 2.8.x required for Kotlin 2.3 metadata (2.6.x maxes at metadata 2.0).
+    val room = "2.8.4"
+    implementation("androidx.room:room-runtime:$room")
+    kapt("androidx.room:room-compiler:$room")
+
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // On-device LLM runtime. Model weights are downloaded into filesDir/local_models — never APK.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.1")
+
+    // Skill Forge JS sandbox (JVM-safe; ClassShutter blocks Java interop).
+    implementation("org.mozilla:rhino:1.7.15")
+
+    // ArenaPreviewActivity offline play via WebViewAssetLoader.
+    implementation("androidx.webkit:webkit:1.12.1")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
     // Real org.json for JVM unit tests (android.jar stubs throw "not mocked").
     testImplementation("org.json:json:20240303")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.mockito:mockito-core:5.14.2")
 }

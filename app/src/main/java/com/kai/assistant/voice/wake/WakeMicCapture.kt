@@ -4,11 +4,13 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import com.kai.assistant.voice.turn.VadBargeIn
 
 /** Short-lived microphone capture for the wake word. [release] drops the recorder immediately. */
 internal class WakeMicCapture {
     private val lock = Any()
     private var record: AudioRecord? = null
+    private var effects: VadBargeIn.AecBundle? = null
 
     fun isOpen(): Boolean = synchronized(lock) { record != null }
 
@@ -21,7 +23,7 @@ internal class WakeMicCapture {
         if (minBytes <= 0) return false
         val built = runCatching {
             AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setEncoding(encoding)
@@ -36,8 +38,11 @@ internal class WakeMicCapture {
             built.release()
             return false
         }
+        effects = VadBargeIn.attachEffects(built.audioSessionId)
         val started = runCatching { built.startRecording() }
         if (started.isFailure || built.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            effects?.release()
+            effects = null
             runCatching { built.stop() }
             built.release()
             return false
@@ -54,6 +59,9 @@ internal class WakeMicCapture {
 
     fun release() {
         val active = synchronized(lock) {
+            val fx = effects
+            effects = null
+            fx?.release()
             record.also { record = null }
         } ?: return
         runCatching { active.stop() }
@@ -61,6 +69,8 @@ internal class WakeMicCapture {
     }
 
     private fun releaseLocked() {
+        effects?.release()
+        effects = null
         val active = record ?: return
         record = null
         runCatching { active.stop() }
