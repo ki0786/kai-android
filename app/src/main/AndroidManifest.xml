@@ -138,6 +138,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".standalone.arena.ArenaPreviewActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KAI"
+            android:windowSoftInputMode="adjustResize" />
         <service
             android:name=".tools.WhatsAppSendAccessibilityService"
             android:exported="true"

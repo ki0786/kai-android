@@ -29,6 +29,7 @@ import com.kai.assistant.books.BooksStore
 import com.kai.assistant.books.toJson
 import com.kai.assistant.pcbridge.PcBridgeClient
 import com.kai.assistant.pcbridge.PcBridgePrefs
+import com.kai.assistant.standalone.arena.OnPhoneArenaCard
 import com.kai.assistant.standalone.ui.LearnedSkillsCard
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -169,6 +170,8 @@ fun UltimateHubScreen(
         if (syncText.isNotBlank()) {
             Text(syncText, style = MaterialTheme.typography.bodySmall)
         }
+
+        OnPhoneArenaCard()
 
         ArenaStudioCard(prefs = prefs)
 

@@ -136,6 +136,9 @@ dependencies {
     // Skill Forge JS sandbox (JVM-safe; ClassShutter blocks Java interop).
     implementation("org.mozilla:rhino:1.7.15")
 
+    // ArenaPreviewActivity offline play via WebViewAssetLoader.
+    implementation("androidx.webkit:webkit:1.12.1")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
