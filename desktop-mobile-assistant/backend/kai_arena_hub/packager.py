@@ -88,12 +88,40 @@ def _shell_html(title: str, body_inner: str) -> str:
 
 
 def write_text_preview(job_dir: Path, markdown: str, title: str = 'Text result') -> Path:
-    """Public HTML render of response.md (no Bearer) under preview/index.html."""
+    """Public HTML render of text markdown (no Bearer) under preview/index.html."""
     preview = Path(job_dir) / 'preview'
     preview.mkdir(parents=True, exist_ok=True)
     body = f'<p class="meta">Text result</p><pre>{html.escape(markdown or "")}</pre>'
     (preview / 'index.html').write_text(_shell_html(title, body), encoding='utf-8')
     return preview
+
+
+def find_text_markdown(job_dir: Path, files: list[str] | None = None) -> Path | None:
+    """Pick the primary text-like markdown artifact for public HTML preview.
+
+    Prefers response.md (Arena CDP), then report.md (direct/CDP-fallback), then the
+    first listed *.md file that exists on disk (excluding nested paths under preview/).
+    """
+    job_dir = Path(job_dir)
+    preferred = ('response.md', 'report.md')
+    for name in preferred:
+        candidate = job_dir / name
+        if candidate.is_file():
+            return candidate
+
+    for name in files or []:
+        lower = str(name).replace('\\', '/').lower()
+        if not lower.endswith('.md'):
+            continue
+        if lower.startswith('preview/') or '/preview/' in lower:
+            continue
+        try:
+            candidate = safe_path(job_dir, name)
+        except ValueError:
+            continue
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def write_media_preview(job_dir: Path, files: list[str], title: str = 'Media result') -> Path | None:
@@ -133,7 +161,8 @@ def ensure_public_preview(job_dir: Path, job: dict) -> str | None:
     """Ensure preview/index.html exists for phone browsers. Returns relative preview_dir or None.
 
     Agent/zip jobs keep extracted playable HTML. Text/image/video get a readable public page
-    so Open Preview never hits Bearer-only /api/.../download.
+    so Open Preview never hits Bearer-only /api/.../download. Text artifacts may be
+    response.md, report.md (direct fallback), or another primary *.md listed in files.
     """
     job_dir = Path(job_dir)
     existing = job.get('preview_dir')
@@ -152,10 +181,11 @@ def ensure_public_preview(job_dir: Path, job: dict) -> str | None:
     if found and (found / 'index.html').is_file():
         return str(found.relative_to(job_dir))
 
-    md = job_dir / 'response.md'
-    if md.is_file() and (mode in ('text', 'copy', '') or any(f.lower().endswith('.md') for f in files)):
+    md = find_text_markdown(job_dir, files)
+    has_zip = any(str(f).lower().endswith('.zip') for f in files)
+    if md is not None and (mode in ('text', 'copy', 'auto', '') or md.suffix.lower() == '.md'):
         # Text (and mixed) jobs: HTML from markdown beats empty agent folder.
-        if mode != 'agent' or not any(f.lower().endswith('.zip') for f in files):
+        if mode != 'agent' or not has_zip:
             write_text_preview(job_dir, md.read_text(encoding='utf-8', errors='replace'), title)
             return 'preview'
 
@@ -163,7 +193,7 @@ def ensure_public_preview(job_dir: Path, job: dict) -> str | None:
     if media_dir is not None:
         return 'preview'
 
-    if md.is_file():
+    if md is not None:
         write_text_preview(job_dir, md.read_text(encoding='utf-8', errors='replace'), title)
         return 'preview'
     return None
