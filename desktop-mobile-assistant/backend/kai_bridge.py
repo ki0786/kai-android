@@ -344,6 +344,330 @@ class SyncBody(BaseModel):
     books: dict = Field(default_factory=dict)
 
 
+class ResearchBody(BaseModel):
+    query: str = Field(min_length=2, max_length=2000)
+    session_id: str | None = None
+
+
+def _gemini_phone_research(query: str) -> dict | None:
+    """Gemini Search grounding when GEMINI_API_KEY is valid. None = try next backend."""
+    import os
+
+    key = (os.getenv('GEMINI_API_KEY') or '').strip()
+    if not key:
+        return None
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=key)
+        model = os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')
+        prompt = (
+            'Answer this research question with current facts. '
+            'Be concise. Prefer verifiable details.\n\nQuestion: '
+            f'{query.strip()}'
+        )
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+            ),
+        )
+        answer = (getattr(response, 'text', None) or '').strip()
+        sources: list[dict] = []
+        seen: set[str] = set()
+        for cand in getattr(response, 'candidates', None) or []:
+            meta = getattr(cand, 'grounding_metadata', None)
+            if meta is None:
+                continue
+            for chunk in getattr(meta, 'grounding_chunks', None) or []:
+                web = getattr(chunk, 'web', None)
+                if web is None:
+                    continue
+                url = (getattr(web, 'uri', None) or getattr(web, 'url', None) or '').strip()
+                title = (getattr(web, 'title', None) or '').strip() or url
+                if not url or url in seen:
+                    continue
+                seen.add(url)
+                sources.append({'title': title[:200], 'url': url[:500]})
+        if not answer and not sources:
+            return None
+        return {
+            'ok': True,
+            'answer': answer,
+            'sources': sources[:8],
+            'offline': False,
+        }
+    except Exception:
+        return None
+
+
+def _brave_phone_research(query: str) -> dict | None:
+    """Brave Search API when configured."""
+    try:
+        from . import web_search
+
+        hits = web_search.search(query)
+    except Exception:
+        return None
+    if not hits:
+        return None
+    sources = [{'title': h.get('title') or h.get('url', ''), 'url': h.get('url', '')} for h in hits if h.get('url')]
+    snippets = [
+        f"- {h.get('title', '')}: {h.get('snippet', '')}".strip(': ')
+        for h in hits
+        if h.get('snippet') or h.get('title')
+    ]
+    answer = _summarize_research(query, snippets)
+    return {
+        'ok': bool(answer or sources),
+        'answer': answer,
+        'sources': sources[:8],
+        'offline': False,
+    }
+
+
+def _ddg_phone_research(query: str) -> dict | None:
+    """Keyless DuckDuckGo Instant Answer / related topics fallback."""
+    try:
+        import httpx
+        from urllib.parse import urlsplit
+
+        with httpx.Client(timeout=12, follow_redirects=True) as client:
+            r = client.get(
+                'https://api.duckduckgo.com/',
+                params={'q': query, 'format': 'json', 'no_html': 1, 'skip_disambig': 1},
+                headers={'User-Agent': 'KAI-Bridge/1.0'},
+            )
+            if r.status_code >= 400:
+                return None
+            data = r.json()
+    except Exception:
+        return None
+
+    sources: list[dict] = []
+    snippets: list[str] = []
+    seen: set[str] = set()
+
+    def _add(title: str, url: str, snippet: str = '') -> None:
+        url = (url or '').strip()
+        if not url or url in seen:
+            return
+        p = urlsplit(url)
+        if p.scheme not in ('http', 'https') or not p.hostname:
+            return
+        seen.add(url)
+        sources.append({'title': (title or url)[:200], 'url': url[:500]})
+        if snippet:
+            snippets.append(f'- {title}: {snippet[:400]}')
+
+    abstract = (data.get('AbstractText') or '').strip()
+    abs_url = (data.get('AbstractURL') or '').strip()
+    abs_src = (data.get('AbstractSource') or 'DuckDuckGo').strip()
+    if abstract:
+        snippets.append(f'- {abs_src}: {abstract[:500]}')
+    if abs_url:
+        _add(abs_src or 'Source', abs_url, abstract)
+
+    for topic in (data.get('RelatedTopics') or [])[:8]:
+        if not isinstance(topic, dict):
+            continue
+        if 'Topics' in topic:
+            for nested in topic.get('Topics') or []:
+                if isinstance(nested, dict):
+                    _add(nested.get('Text', '')[:80], nested.get('FirstURL', ''), nested.get('Text', ''))
+            continue
+        _add(topic.get('Text', '')[:80], topic.get('FirstURL', ''), topic.get('Text', ''))
+
+    for result in (data.get('Results') or [])[:5]:
+        if isinstance(result, dict):
+            _add(result.get('Text', '')[:80], result.get('FirstURL', ''), result.get('Text', ''))
+
+    if not sources and not snippets:
+        return None
+    answer = _summarize_research(query, snippets) if snippets else ''
+    if not answer and abstract:
+        answer = abstract
+    if not answer and snippets:
+        answer = '\n'.join(snippets[:4])
+    return {
+        'ok': bool(answer or sources),
+        'answer': answer,
+        'sources': sources[:8],
+        'offline': False,
+    }
+
+
+def _wikipedia_phone_research(query: str) -> dict | None:
+    """Wikipedia opensearch + REST summary (no API key)."""
+    try:
+        import httpx
+
+        headers = {
+            'User-Agent': (
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+            ),
+            'Accept': 'application/json',
+        }
+        with httpx.Client(timeout=15, follow_redirects=True, headers=headers) as client:
+            r = client.get(
+                'https://en.wikipedia.org/w/api.php',
+                params={
+                    'action': 'opensearch',
+                    'search': query,
+                    'limit': 5,
+                    'namespace': 0,
+                    'format': 'json',
+                },
+            )
+            if r.status_code >= 400:
+                return None
+            data = r.json()
+            titles = list(data[1]) if isinstance(data, list) and len(data) > 1 else []
+            urls = list(data[3]) if isinstance(data, list) and len(data) > 3 else []
+            if not titles:
+                return None
+            sources: list[dict] = []
+            snippets: list[str] = []
+            for title, url in zip(titles, urls):
+                sources.append({'title': str(title)[:200], 'url': str(url)[:500]})
+            # Pull the top page summary for a concrete answer.
+            top = str(titles[0]).replace(' ', '_')
+            s = client.get(f'https://en.wikipedia.org/api/rest_v1/page/summary/{top}')
+            if s.status_code < 400:
+                body = s.json()
+                extract = (body.get('extract') or '').strip()
+                if extract:
+                    snippets.append(f"- Wikipedia ({titles[0]}): {extract[:700]}")
+                    page_url = ((body.get('content_urls') or {}).get('desktop') or {}).get('page') or urls[0]
+                    if page_url and sources:
+                        sources[0] = {'title': str(titles[0])[:200], 'url': str(page_url)[:500]}
+    except Exception:
+        return None
+    if not sources:
+        return None
+    answer = _summarize_research(query, snippets) if snippets else ''
+    if not answer and snippets:
+        answer = snippets[0].split(': ', 1)[-1]
+    return {
+        'ok': bool(answer or sources),
+        'answer': answer,
+        'sources': sources[:8],
+        'offline': False,
+    }
+
+
+def _news_rss_phone_research(query: str) -> dict | None:
+    """Google News RSS for headline / current-events style queries."""
+    import re
+    from html import unescape
+    from urllib.parse import quote_plus
+
+    try:
+        import httpx
+
+        url = f'https://news.google.com/rss/search?q={quote_plus(query)}&hl=en-IN&gl=IN&ceid=IN:en'
+        with httpx.Client(timeout=15, follow_redirects=True) as client:
+            r = client.get(url, headers={'User-Agent': 'KAI-Bridge/1.0'})
+            if r.status_code >= 400:
+                return None
+            xml = r.text
+    except Exception:
+        return None
+
+    items = re.findall(
+        r'<item>\s*<title>(.*?)</title>\s*<link>(.*?)</link>',
+        xml,
+        flags=re.I | re.S,
+    )
+    if not items:
+        return None
+    sources: list[dict] = []
+    snippets: list[str] = []
+    for title, link in items[:6]:
+        title = unescape(re.sub(r'<[^>]+>', '', title)).strip()
+        link = unescape(link).strip()
+        if not link:
+            continue
+        sources.append({'title': title[:200] or link, 'url': link[:500]})
+        snippets.append(f'- {title}')
+    if not sources:
+        return None
+    answer = _summarize_research(query, snippets) if snippets else '\n'.join(snippets[:5])
+    return {
+        'ok': True,
+        'answer': answer,
+        'sources': sources[:8],
+        'offline': False,
+    }
+
+
+def _summarize_research(query: str, snippets: list[str]) -> str:
+    """Prefer local Ollama to turn snippets into a short answer; else join snippets."""
+    body = '\n'.join(snippets[:6]).strip()
+    if not body:
+        return ''
+    try:
+        import httpx
+
+        model = (config.MODELS or {}).get('ollama') or 'qwen3.5:4b'
+        prompt = (
+            'Using only the search snippets below, answer the question in 2-4 short sentences. '
+            'If the snippets are insufficient, say what is known and what is missing. '
+            'Do not invent URLs.\n\n'
+            f'Question: {query}\n\nSnippets:\n{body}'
+        )
+        with httpx.Client(timeout=45) as client:
+            r = client.post(
+                'http://127.0.0.1:11434/api/generate',
+                json={'model': model, 'prompt': prompt, 'stream': False},
+            )
+            if r.status_code < 400:
+                text = (r.json().get('response') or '').strip()
+                if text:
+                    return text[:2000]
+    except Exception:
+        pass
+    return body[:1500]
+
+
+def _phone_research(query: str) -> dict:
+    """Cascade: Gemini → Brave → News RSS → Wikipedia → DuckDuckGo (+ Ollama)."""
+    for fn in (
+        _gemini_phone_research,
+        _brave_phone_research,
+        _news_rss_phone_research,
+        _wikipedia_phone_research,
+        _ddg_phone_research,
+    ):
+        try:
+            result = fn(query)
+        except Exception:
+            result = None
+        if result and result.get('ok'):
+            return result
+    return {
+        'ok': False,
+        'answer': '',
+        'sources': [],
+        'offline': True,
+        'error': 'No research backend available',
+    }
+
+
+@router.post('/research')
+async def research(body: ResearchBody):
+    """Phone research with live sources (Gemini / Brave / DuckDuckGo cascade)."""
+    import asyncio
+
+    query = body.query.strip()
+    if len(query) < 2:
+        raise HTTPException(400, 'query too short')
+    return await asyncio.to_thread(_phone_research, query)
+
+
 @router.get('/status')
 async def status():
     doctor = await system_ops.doctor()

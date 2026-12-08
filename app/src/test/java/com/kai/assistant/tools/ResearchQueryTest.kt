@@ -15,6 +15,10 @@ class ResearchQueryTest {
         assertNull(router.match("search the web for the supplier"))
         assertEquals("the supplier", researchQuery("search the web for the supplier"))
         assertEquals("android alarms", researchQuery("please search the internet for android alarms"))
+        assertEquals(
+            "who is the current prime minister of India and cite sources",
+            researchQuery("research who is the current prime minister of India and cite sources"),
+        )
         assertEquals("news", researchQuery("what's the news"))
         assertEquals("gold", researchQuery("latest news about gold"))
         assertEquals("price of gold", researchQuery("what is the current price of gold"))

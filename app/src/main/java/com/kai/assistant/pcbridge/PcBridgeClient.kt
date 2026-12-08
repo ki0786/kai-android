@@ -24,6 +24,13 @@ class PcBridgeClient(
 
     data class StatusResult(val ok: Boolean, val body: JSONObject?, val code: Int?, val error: String? = null)
     data class ChatResult(val ok: Boolean, val reply: String, val offline: Boolean)
+    data class ResearchSource(val title: String, val url: String)
+    data class ResearchResult(
+        val ok: Boolean,
+        val answer: String,
+        val sources: List<ResearchSource>,
+        val offline: Boolean,
+    )
 
     private fun request(path: String, method: String = "GET", body: JSONObject? = null): Pair<Int, JSONObject?> {
         require(prefs.isConfigured()) { "Configure Tailscale URL and access token in Settings" }
@@ -101,6 +108,50 @@ class PcBridgeClient(
             StatusResult(ok = code in 200..299, body = json, code = code)
         } catch (e: Exception) {
             StatusResult(ok = false, body = null, code = null, error = e.message)
+        }
+    }
+
+    /**
+     * Live research via PC bridge Gemini grounding.
+     * Prefer this over plain `/api/chat` so answers can include source URLs.
+     */
+    suspend fun research(query: String, sessionId: String = ""): ResearchResult = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("query", query.take(2000))
+            if (sessionId.isNotBlank()) body.put("session_id", sessionId.take(120))
+            val (code, json) = request("/api/kai-bridge/research", "POST", body)
+            Log.i(TAG, "research http=$code")
+            if (code !in 200..299 || json == null) {
+                return@withContext ResearchResult(
+                    ok = false,
+                    answer = "",
+                    sources = emptyList(),
+                    offline = true,
+                )
+            }
+            val sources = mutableListOf<ResearchSource>()
+            val arr = json.optJSONArray("sources")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val url = item.optString("url").trim()
+                    if (url.isBlank()) continue
+                    sources += ResearchSource(
+                        title = item.optString("title").trim().ifBlank { url },
+                        url = url,
+                    )
+                }
+            }
+            val answer = json.optString("answer").trim()
+            ResearchResult(
+                ok = json.optBoolean("ok", answer.isNotBlank() || sources.isNotEmpty()),
+                answer = answer,
+                sources = sources,
+                offline = json.optBoolean("offline", false),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "research failed: ${e.javaClass.simpleName}")
+            ResearchResult(ok = false, answer = "", sources = emptyList(), offline = true)
         }
     }
 

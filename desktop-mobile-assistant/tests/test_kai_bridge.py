@@ -159,6 +159,30 @@ class KaiBridgeTests(unittest.IsolatedAsyncioTestCase):
             r = c.post('/api/kai-bridge/toggles', headers=self.auth(), json={'mcp_enabled': True})
             self.assertEqual(r.status_code, 403)
 
+    def test_research_endpoint_returns_sources(self):
+        fake = {
+            'ok': True,
+            'answer': 'Narendra Modi is the current prime minister of India.',
+            'sources': [
+                {'title': 'PM India', 'url': 'https://www.pmindia.gov.in/'},
+            ],
+            'offline': False,
+        }
+        with patch.object(kai_bridge, '_phone_research', return_value=fake):
+            with self.client() as c:
+                r = c.post(
+                    '/api/kai-bridge/research',
+                    headers=self.auth(),
+                    json={'query': 'who is the current prime minister of India'},
+                )
+                self.assertEqual(r.status_code, 200, r.text)
+                body = r.json()
+                self.assertTrue(body['ok'])
+                self.assertIn('Modi', body['answer'])
+                self.assertEqual(body['sources'][0]['url'], 'https://www.pmindia.gov.in/')
+                unauth = c.post('/api/kai-bridge/research', json={'query': 'news today'})
+                self.assertEqual(unauth.status_code, 401)
+
 
 if __name__ == '__main__':
     unittest.main()
